@@ -1,0 +1,69 @@
+async function startTransit(viewer) {
+  const C = Cesium, T = window.TRANSIT;
+  const panel = document.createElement('div');
+  panel.style.cssText = 'position:fixed;right:12px;left:12px;bottom:calc(70px + env(safe-area-inset-bottom,0px));max-width:420px;margin-left:auto;background:#fff;color:#14232b;padding:12px';
+  document.body.append(panel);
+  if (!T) { panel.textContent = 'No timetable yet. Run build_data.py, then reload.'; return; }
+  panel.innerHTML = '<b id="clock"></b> <span id="count"></span><br><input id="time" type="range" min="0" max="86399" step="60" style="width:100%" aria-label="Time of day"><div><button data-s="1">1×</button> <button data-s="10">10×</button> <button data-s="60">60×</button> <button id="now">Now</button></div><div id="info">Click a vehicle to follow it.</div><small>Scheduled positions in straight lines between stops. Data: opentransportdata.swiss</small>';
+  const $ = id => document.getElementById(id);
+  const zurich = () => { const [h, m, s] = new Date().toLocaleTimeString('en-GB', { timeZone: 'Europe/Zurich' }).split(':').map(Number); return h * 3600 + m * 60 + s; };
+  const hm = s => new Date(((s + 86400) % 86400) * 1000).toISOString().slice(11, 16);
+
+  const carto = T.stops.map(s => C.Cartographic.fromDegrees(s[0], s[1]));
+  try { await C.sampleTerrain(viewer.terrainProvider, 13, carto); } catch (e) { console.warn(e); }
+  const pos = carto.map(c => C.Cartesian3.fromRadians(c.longitude, c.latitude, (c.height || 600) + 12));
+
+  const style = k => k === 1000 ? ['⛴️', '#1d70b8'] : k >= 1300 ? ['🚠', '#7b4fa0'] : (k >= 400 && k < 500) ? ['🚇', '#d6336c'] : (k >= 700 && k < 900) ? ['🚌', '#e8890c'] : (k >= 900 && k < 1000) ? ['🚊', '#2b8a3e'] : ['🚆', '#c92a2a'];
+  const images = {};
+  function badge(line, kind) {
+    const key = kind + line;
+    if (images[key]) return images[key];
+    const [icon, color] = style(kind), c = document.createElement('canvas');
+    c.width = 112; c.height = 52;
+    const g = c.getContext('2d');
+    g.fillStyle = color; g.beginPath(); g.roundRect(2, 2, 108, 48, 24); g.fill();
+    g.strokeStyle = '#fff'; g.lineWidth = 4; g.stroke();
+    g.textBaseline = 'middle'; g.font = '26px sans-serif'; g.fillText(icon, 10, 28);
+    g.fillStyle = '#fff'; g.font = 'bold 24px sans-serif'; g.fillText(line, 46, 28, 58);
+    return images[key] = c;
+  }
+  const layer = viewer.scene.primitives.add(new C.BillboardCollection());
+  const vehicles = T.trips.map(([line, kind, head, calls], i) => ({ line, kind, head, calls,
+    b: layer.add({ id: i, show: false, image: badge(line, kind), scale: 0.5, position: pos[calls[0][2]], disableDepthTestDistance: Number.POSITIVE_INFINITY }) }));
+
+  let time = zurich(), speed = 1, selected = null, last = performance.now(), ui = 0;
+  $('time').oninput = e => { time = +e.target.value; };
+  $('now').onclick = () => { time = zurich(); speed = 1; };
+  panel.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { speed = +b.dataset.s; });
+  new C.ScreenSpaceEventHandler(viewer.scene.canvas).setInputAction(e => {
+    const hit = viewer.scene.pick(e.position);
+    selected = hit && typeof hit.id === 'number' ? vehicles[hit.id] : null;
+  }, C.ScreenSpaceEventType.LEFT_CLICK);
+
+  viewer.scene.preRender.addEventListener(() => {
+    const now = performance.now();
+    time = (time + (now - last) / 1000 * speed) % 86400; last = now;
+    let count = 0;
+    for (const v of vehicles) {
+      const c = v.calls;
+      v.b.show = time >= c[0][0] && time <= c[c.length - 1][1];
+      if (!v.b.show) continue;
+      count++;
+      let i = 0;
+      while (i < c.length - 1 && time >= c[i + 1][0]) i++;
+      const [, dep, from] = c[i], next = c[i + 1];
+      if (!next || time <= dep) v.b.position = pos[from];
+      else v.b.position = C.Cartesian3.lerp(pos[from], pos[next[2]], (time - dep) / Math.max(1, next[0] - dep), new C.Cartesian3());
+      v.next = next || c[i];
+      v.b.scale = v === selected ? 0.8 : 0.5;
+    }
+    if (now - ui < 250) return;
+    ui = now;
+    $('clock').textContent = hm(time); $('time').value = time;
+    $('count').textContent = count + ' vehicles moving, timetable for ' + T.date;
+    $('info').textContent = !selected ? 'Click a vehicle to follow it.' : !selected.b.show ? 'This trip is not running now.' :
+      `Line ${selected.line} to ${selected.head}. Next: ${T.stops[selected.next[2]][2]} at ${hm(selected.next[0])}.`;
+    if (selected && selected.b.show) viewer.camera.lookAt(selected.b.position, new C.HeadingPitchRange(viewer.camera.heading, -0.7, 700));
+    if (selected) viewer.camera.lookAtTransform(C.Matrix4.IDENTITY);
+  });
+}
