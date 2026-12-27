@@ -43,11 +43,29 @@ for r in rows("stop_times.txt"):
 out = []
 for tid, c in calls.items():
     t = trips[tid]
+    if len(c) < 2:
+        continue
     c.sort()
     line, kind = routes[t["route_id"]]
-    for ids, shift in ((today, 0), (before, -86400)):
-        if t["service_id"] in ids and len(c) > 1 and c[-1][2] + shift > 0:
-            out.append([line, kind, t.get("trip_headsign", ""), [[a + shift, d + shift, s] for _, a, d, s in c]])
+    head = t.get("trip_headsign", "")
+    in_today = t["service_id"] in today
+    in_before = t["service_id"] in before
+    # GTFS allows times past 24:00 (e.g. 87720 = 00:22 next day); the map clock
+    # wraps at 86400, so past-midnight operation needs shifted copies.
+    crosses = c[-1][2] > 86400        # trip runs past midnight (last departure)
+    starts_after = c[0][1] >= 86400   # first in-area arrival is at/after midnight
+                                      # (the map clock wraps, so it never equals 86400)
+    if in_before and crosses:
+        # Previous day's service still running at 00:00: shift onto today's clock.
+        out.append([line, kind, head, [[a - 86400, d - 86400, s] for _, a, d, s in c]])
+    if in_today:
+        if not starts_after:
+            # Visible from its start until 24:00 (or its real end, if earlier).
+            out.append([line, kind, head, [[a, d, s] for _, a, d, s in c]])
+        if crosses and not in_before:
+            # Keep it visible from 00:00 to its real end; when the service also
+            # ran yesterday, the before-branch above already emitted this copy.
+            out.append([line, kind, head, [[a - 86400, d - 86400, s] for _, a, d, s in c]])
 with open("data.js", "w", encoding="utf-8") as f:
     f.write("window.TRANSIT=" + json.dumps({"date": day.isoformat(), "stops": stops, "trips": out}, ensure_ascii=False, separators=(",", ":")) + ";")
 print(f"data.js: {len(out)} trips, {len(stops)} stops, {day}")
