@@ -4,7 +4,7 @@ async function startTransit(viewer) {
   panel.style.cssText = 'position:fixed;right:12px;left:12px;bottom:calc(70px + env(safe-area-inset-bottom,0px));max-width:420px;margin-left:auto;background:#fff;color:#14232b;padding:12px';
   document.body.append(panel);
   if (!T) { panel.textContent = 'No timetable yet. Run build_data.py, then reload.'; return; }
-  panel.innerHTML = '<b id="clock"></b> <span id="count"></span><br><input id="time" type="range" min="0" max="86399" step="60" style="width:100%" aria-label="Time of day"><div><button data-s="1">1×</button> <button data-s="10">10×</button> <button data-s="60">60×</button> <button id="now">Now</button></div><div id="info">Click a vehicle to follow it.</div><small>Scheduled positions in straight lines between stops. Data: opentransportdata.swiss</small>';
+  panel.innerHTML = '<b id="clock"></b> <span id="count"></span><br><input id="time" type="range" min="0" max="86399" step="60" style="width:100%" aria-label="Time of day"><div><button data-s="1">1×</button> <button data-s="10">10×</button> <button data-s="60">60×</button> <button id="now">Now</button></div><div id="info">Click a vehicle to follow it.</div><small>Scheduled positions: real OSM route geometry where mapped, straight lines otherwise (boats, unmapped lines). Data: opentransportdata.swiss + OSM</small>';
   const $ = id => document.getElementById(id);
   const zurich = () => { const [h, m, s] = new Date().toLocaleTimeString('en-GB', { timeZone: 'Europe/Zurich' }).split(':').map(Number); return h * 3600 + m * 60 + s; };
   const hm = s => new Date(((s + 86400) % 86400) * 1000).toISOString().slice(11, 16);
@@ -12,6 +12,27 @@ async function startTransit(viewer) {
   const carto = T.stops.map(s => C.Cartographic.fromDegrees(s[0], s[1]));
   try { await C.sampleTerrain(viewer.terrainProvider, 13, carto); } catch (e) { console.warn(e); }
   const pos = carto.map(c => C.Cartesian3.fromRadians(c.longitude, c.latitude, (c.height || 600) + 12));
+
+  // Task 3: real geometry from OSM route matching (build_shapes.py -> shapes.js).
+  // S.trips[i] is null (straight-line fallback) or [shapeIdx, [posPerCall, ...]]
+  // where pos is a float point index into S.shapes[shapeIdx], increasing along
+  // the trip's direction of travel.
+  const S = (window.SHAPES && Array.isArray(window.SHAPES.trips)
+    && window.SHAPES.trips.length === T.trips.length) ? window.SHAPES : null;
+  const shapeCache = {};
+  function shapeCart(si) {
+    if (si in shapeCache) return shapeCache[si];
+    const pts = S.shapes[si];
+    const sc = pts.map(p => C.Cartographic.fromDegrees(p[0], p[1]));
+    const build = () => {
+      shapeCache[si] = sc.map(c => C.Cartesian3.fromRadians(c.longitude, c.latitude, (c.height || 600) + 12));
+    };
+    // async: until the terrain sample resolves, callers fall back to straight lines
+    C.sampleTerrain(viewer.terrainProvider, 12, sc).then(build).catch(() => {
+      shapeCache[si] = sc.map(c => C.Cartesian3.fromRadians(c.longitude, c.latitude, 612));
+    });
+    return null;
+  }
 
   const style = k => k === 1000 ? ['⛴️', '#1d70b8'] : k >= 1300 ? ['🚠', '#7b4fa0'] : (k >= 400 && k < 500) ? ['🚇', '#d6336c'] : (k >= 700 && k < 900) ? ['🚌', '#e8890c'] : (k >= 900 && k < 1000) ? ['🚊', '#2b8a3e'] : ['🚆', '#c92a2a'];
   const images = {};
@@ -28,7 +49,7 @@ async function startTransit(viewer) {
     return images[key] = c;
   }
   const layer = viewer.scene.primitives.add(new C.BillboardCollection());
-  const vehicles = T.trips.map(([line, kind, head, calls], i) => ({ line, kind, head, calls,
+  const vehicles = T.trips.map(([line, kind, head, calls], i) => ({ i, line, kind, head, calls,
     b: layer.add({ id: i, show: false, image: badge(line, kind), scale: 0.5, position: pos[calls[0][2]], disableDepthTestDistance: Number.POSITIVE_INFINITY }) }));
 
   let time = zurich(), speed = 1, selected = null, last = performance.now(), ui = 0;
@@ -52,8 +73,21 @@ async function startTransit(viewer) {
       let i = 0;
       while (i < c.length - 1 && time >= c[i + 1][0]) i++;
       const [, dep, from] = c[i], next = c[i + 1];
-      if (!next || time <= dep) v.b.position = pos[from];
-      else v.b.position = C.Cartesian3.lerp(pos[from], pos[next[2]], (time - dep) / Math.max(1, next[0] - dep), new C.Cartesian3());
+      const ref = S ? S.trips[v.i] : null;
+      const cart = ref ? shapeCart(ref[0]) : null;
+      if (!next || time <= dep) {
+        v.b.position = cart ? cart[Math.floor(ref[1][i])] : pos[from];
+      } else {
+        const frac = Math.min(1, Math.max(0, (time - dep) / Math.max(1, next[0] - dep)));
+        if (cart) {
+          const p0 = ref[1][i], p1 = ref[1][i + 1];
+          const pf = Math.min(cart.length - 1, p0 + (p1 - p0) * frac);
+          const k = Math.min(cart.length - 2, Math.floor(pf));
+          v.b.position = C.Cartesian3.lerp(cart[k], cart[k + 1], Math.min(1, pf - k), new C.Cartesian3());
+        } else {
+          v.b.position = C.Cartesian3.lerp(pos[from], pos[next[2]], frac, new C.Cartesian3());
+        }
+      }
       v.next = next || c[i];
       v.b.scale = v === selected ? 0.8 : 0.5;
     }
