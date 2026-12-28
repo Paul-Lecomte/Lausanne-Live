@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Lausanne Live, 3D map</title>
+<script>window.CESIUM_BASE_URL='https://cdn.jsdelivr.net/npm/cesium@1.120.0/Build/Cesium/';</script>
+<script src="https://cdn.jsdelivr.net/npm/cesium@1.120.0/Build/Cesium/Cesium.js"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/cesium@1.120.0/Build/Cesium/Widgets/widgets.css">
+<style>
+html,body,#map{margin:0;width:100%;height:100%;overflow:hidden;background:#b9d3e6}
+body{font:15px/1.4 "Avenir Next",system-ui,sans-serif}
+nav{position:fixed;left:12px;right:12px;top:calc(12px + env(safe-area-inset-top,0px));display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+h1{font-size:18px;margin:0;padding:6px 12px;background:#0f4c5c;color:#fff}
+button{font:inherit;padding:7px 12px;border:0;background:#fff;color:#0f4c5c;cursor:pointer}
+button:focus-visible{outline:3px solid #f2b134}
+#status{position:fixed;left:12px;bottom:calc(40px + env(safe-area-inset-bottom,0px));background:#fff;color:#14232b;padding:6px 10px;max-width:80%}
+#status:empty{display:none}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<nav>
+<h1>Lausanne Live</h1>
+<button data-v="6.632,46.488,1900,0,-32">Overview</button>
+<button data-v="6.6335,46.5165,900,0,-35">Cathedral</button>
+<button data-v="6.627,46.498,900,10,-28">Ouchy</button>
+<button data-v="6.572,46.508,1400,0,-35">EPFL</button>
+</nav>
+<script src="data.js"></script>
+<script src="shapes.js"></script>
+<script src="transit.js"></script>
+<div id="status" role="status">Loading the map…</div>
+<script>
+const C = Cesium;
+const status = document.getElementById('status');
+const failed = [];
+const report = (name, e) => { console.error(name, e); failed.push(name); status.textContent = 'Could not load: ' + failed.join(', ') + '. Check your connection, then reload.'; };
+
+(async () => {
+  const viewer = new C.Viewer('map', {
+    baseLayer: false, baseLayerPicker: false, geocoder: false, homeButton: false,
+    sceneModePicker: false, navigationHelpButton: false, animation: false,
+    timeline: false, fullscreenButton: false, infoBox: false, selectionIndicator: false
+  });
+  const scene = viewer.scene;
+  scene.globe.depthTestAgainstTerrain = true;
+  viewer.resolutionScale = Math.min(window.devicePixelRatio, 1.5) / window.devicePixelRatio;
+
+  viewer.imageryLayers.addImageryProvider(new C.UrlTemplateImageryProvider({
+    url: 'https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.swissimage/default/current/3857/{z}/{x}/{y}.jpeg',
+    maximumLevel: 20,
+    rectangle: C.Rectangle.fromDegrees(5.9, 45.8, 10.5, 47.8),
+    credit: '© swisstopo'
+  }));
+
+  const go = (s, duration) => {
+    const [lon, lat, h, heading, pitch] = s.split(',').map(Number);
+    viewer.camera.flyTo({ destination: C.Cartesian3.fromDegrees(lon, lat, h), duration,
+      orientation: { heading: C.Math.toRadians(heading), pitch: C.Math.toRadians(pitch), roll: 0 } });
+  };
+  document.querySelectorAll('button[data-v]').forEach(b => b.onclick = () => go(b.dataset.v, 2));
+  go('6.632,46.488,1900,0,-32', 0);
+
+  try {
+    viewer.terrainProvider = await C.CesiumTerrainProvider.fromUrl('https://3d.geo.admin.ch/ch.swisstopo.terrain.3d/v1/');
+  } catch (e) { report('terrain', e); }
+
+  startTransit(viewer).catch(e => report('the vehicles', e));
+
+  for (const [name, layer] of [['buildings', 'swissbuildings3d'], ['trees', 'vegetation'], ['bridges', 'swisstlm3d']]) {
+    try {
+      const tiles = await C.Cesium3DTileset.fromUrl(`https://3d.geo.admin.ch/ch.swisstopo.${layer}.3d/v1/tileset.json`);
+      tiles.maximumScreenSpaceError = 12;
+      scene.primitives.add(tiles);
+    } catch (e) { report(name, e); }
+  }
+  if (!failed.length) status.textContent = '';
+})().catch(e => report('the 3D viewer', e));
+</script>
+</body>
+</html>
