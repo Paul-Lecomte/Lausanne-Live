@@ -142,6 +142,27 @@ def test_coverage_per_mode(shapes, transit):
     assert cov[("M2", 401)] >= 0.5
 
 
+def test_way_classification():
+    """Ways with tunnel/bridge/layer tags classify correctly (Task 4 heights)."""
+    from build_shapes import classify_way_tags
+
+    # Underground: tunnel=yes or layer<0
+    assert classify_way_tags({"tunnel": "yes"}) == 2
+    assert classify_way_tags({"tunnel": "building_passage"}) == 2
+    assert classify_way_tags({"layer": "-1"}) == 2
+    assert classify_way_tags({"layer": "-2"}) == 3
+
+    # Elevated: bridge=yes or layer>=1
+    assert classify_way_tags({"bridge": "yes"}) == 1
+    assert classify_way_tags({"layer": "1"}) == 1
+    assert classify_way_tags({"layer": "2"}) == 1
+
+    # Surface: everything else
+    assert classify_way_tags({}) == 0
+    assert classify_way_tags({"highway": "residential"}) == 0
+    assert classify_way_tags({"covered": "yes"}) == 0  # conservative
+
+
 def test_shapes_are_deduplicated_per_direction(shapes):
     """One polyline per (line, kind, direction), reused by all its trips —
     guards against per-trip copies bloating the payload."""

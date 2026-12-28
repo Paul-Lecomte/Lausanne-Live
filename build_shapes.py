@@ -60,6 +60,32 @@ KIND_ROUTES = {
 RAILWAY_RE = "^(rail|tram|subway|light_rail|narrow_gauge|monorail|funicular)$"
 
 
+def classify_way_tags(tags):
+    """Classify a way's surface status from OSM tags (Task 4 heights).
+
+    Returns: 0=surface, 1=elevated, 2=underground(layer -1), 3=underground(layer <=-2).
+    covered=yes without tunnel/layer stays surface (conservative).
+    """
+    layer = tags.get("layer")
+    tunnel = tags.get("tunnel", "")
+    bridge = tags.get("bridge", "")
+
+    try:
+        layer_val = int(layer) if layer else 0
+    except ValueError:
+        layer_val = 0
+
+    # Underground: explicit tunnel tag or negative layer
+    if tunnel in ("yes", "building_passage") or layer_val < 0:
+        return 2 if layer_val in (-1, 0) else 3
+
+    # Elevated: bridge tag or positive layer
+    if bridge == "yes" or layer_val >= 1:
+        return 1
+
+    return 0
+
+
 def overpass(query, tag, refresh=False):
     """Run an Overpass QL query, caching the raw JSON under .osm_cache/."""
     os.makedirs(CACHE_DIR, exist_ok=True)
@@ -217,7 +243,8 @@ def fetch_rail_ways(refresh):
     for e in data.get("elements", []):
         if e["type"] != "way":
             continue
-        idx[e["id"]] = [[g["lon"], g["lat"]] for g in e.get("geometry", [])]
+        geom = [[g["lon"], g["lat"]] for g in e.get("geometry", [])]
+        idx[e["id"]] = (geom, e.get("tags", {}))
     return idx
 
 
@@ -232,28 +259,39 @@ def fetch_road_ways(way_ids, refresh):
         for e in data.get("elements", []):
             if e["type"] != "way":
                 continue
-            idx[e["id"]] = [[g["lon"], g["lat"]] for g in e.get("geometry", [])]
+            geom = [[g["lon"], g["lat"]] for g in e.get("geometry", [])]
+            idx[e["id"]] = (geom, e.get("tags", {}))
         time.sleep(20)
     return idx
 
 
 def build_polyline(member_list, rail_idx, road_idx):
-    """Concatenate member-way geometries in member order (km-scaled)."""
-    pts, missing = [], 0
+    """Concatenate member-way geometries in member order (km-scaled).
+
+    Returns (pts, missing, classes): classes is parallel to pts — the
+    classify_way_tags result of each point's source way (Task 4 heights).
+    """
+    pts, classes, missing = [], [], 0
     for m in member_list:
         if m["type"] != "way" or m["ref"] is None:
             continue
-        g = rail_idx.get(m["ref"]) or road_idx.get(m["ref"])
-        if g is None or len(g) < 2:
+        entry = rail_idx.get(m["ref"]) or road_idx.get(m["ref"])
+        if entry is None:
             missing += 1
             continue
+        g, tags = entry
+        if len(g) < 2:
+            missing += 1
+            continue
+        cls = classify_way_tags(tags)
         gs = [scale(p) for p in g]
         if pts and math.dist(pts[-1], gs[0]) < 1e-6:
             gs = gs[1:]
         elif pts and math.dist(pts[-1], gs[-1]) < 1e-6:
             gs = gs[::-1][1:]
         pts.extend(gs)
-    return pts, missing
+        classes.extend([cls] * len(gs))
+    return pts, missing, classes
 
 
 # ---------- main ----------
@@ -316,7 +354,8 @@ def main():
         sample_calls = sample[key][3]
         sample_stops = [c[2] for c in sample_calls]
         for r in relist:
-            pts, missing = build_polyline(members.get(r["id"], []), rail_idx, road_idx)
+            pts, missing, classes = build_polyline(
+                members.get(r["id"], []), rail_idx, road_idx)
             if len(pts) < 2:
                 polys[r["id"]] = None
                 continue
@@ -326,7 +365,9 @@ def main():
             got = [(i, p[0]) for i, p in enumerate(proj) if p]
             if len(got) >= 2 and got[-1][1] < got[0][1]:
                 pts = pts[::-1]
-            polys[r["id"]] = {"pts": pts, "missing": missing,
+            # NOTE: classes are still pre-simplify here; task 2 makes simplify
+            # carry them so pts and classes stay aligned.
+            polys[r["id"]] = {"pts": pts, "missing": missing, "classes": classes,
                               "n_members": len(members.get(r["id"], []))}
 
     # project every stop of every line onto each candidate relation
