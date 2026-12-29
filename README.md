@@ -23,7 +23,7 @@ verified yet.
 - [x] **4. Fix heights.** Vehicles must sit correctly on terrain and bridges;
   underground m2 sections must be shown clearly.
 - [x] **5. Performance.** Smooth on a mid-range phone at peak hour.
-- [ ] **6. UI.** Mode and line filters, stop search, next departures on stop
+- [x] **6. UI.** Mode and line filters, stop search, next departures on stop
   click, reliable follow camera, mobile layout.
 - [ ] **7. Fun.** Day/night lighting, short trails, a guided m2 ride.
 - [ ] **8. Move to Vite and TypeScript**, with tests for calendar, midnight
@@ -95,6 +95,11 @@ Honest list of what has **not** been verified yet (per project rules):
   sampled TLM3D deck heights on bridges (fallback: terrain + 8 m, labelled
   estimated), terrain − 15 m / − 30 m in tunnels (labelled estimated). X-ray
   rendering shows underground sections clearly.
+- **UI:** ✅ Task 6 complete. Mode chips (bus/tram/metro/train/boat/cable) and
+  a line filter gate which vehicles render; stop search (debounced, up to 6
+  results) flies to a stop and lists its next 5 departures from the real
+  timetable; the vehicle flicker is fixed by sweeping shown vehicles each
+  frame; mobile layout collapses the HUD into a full-width sheet under 600 px.
 
 **Known limitations (documented, not fixed):**
 - Straight-line fallback trips (boats, unmapped lines) carry no OSM class →

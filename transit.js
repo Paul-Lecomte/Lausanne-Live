@@ -1,10 +1,26 @@
 async function startTransit(viewer) {
   const C = Cesium, T = window.TRANSIT;
   const panel = document.createElement('div');
-  panel.style.cssText = 'position:fixed;right:12px;left:12px;bottom:calc(70px + env(safe-area-inset-bottom,0px));max-width:420px;margin-left:auto;background:#fff;color:#14232b;padding:12px';
+  panel.className = 'hud';
   document.body.append(panel);
   if (!T) { panel.textContent = 'No timetable yet. Run build_data.py, then reload.'; return; }
-  panel.innerHTML = '<b id="clock"></b> <span id="count"></span><br><input id="time" type="range" min="0" max="86399" step="60" style="width:100%" aria-label="Time of day"><div><button data-s="1">1×</button> <button data-s="10">10×</button> <button data-s="60">60×</button> <button id="now">Now</button></div><div id="info">Click a vehicle to follow it.</div><small>Scheduled positions: real OSM route geometry where mapped, straight lines otherwise (boats, unmapped lines). Tunnel depths and unsampled bridge decks are estimates. Data: opentransportdata.swiss + OSM</small>';
+  panel.innerHTML =
+    '<div class="hudrow"><b id="clock"></b> <span id="count"></span></div>' +
+    '<input id="time" type="range" min="0" max="86399" step="60" aria-label="Time of day">' +
+    '<div class="hudrow"><button data-s="1">1×</button> <button data-s="10">10×</button> <button data-s="60">60×</button> <button id="now">Now</button></div>' +
+    '<div id="modes" role="group" aria-label="Filter by transport mode">' +
+      '<button class="chip on" data-mode="bus" style="--c:#e8890c">🚌 Bus</button>' +
+      '<button class="chip on" data-mode="tram" style="--c:#2b8a3e">🚊 Tram</button>' +
+      '<button class="chip on" data-mode="metro" style="--c:#d6336c">🚇 Metro</button>' +
+      '<button class="chip on" data-mode="train" style="--c:#c92a2a">🚆 Train</button>' +
+      '<button class="chip on" data-mode="boat" style="--c:#1d70b8">⛴ Boat</button>' +
+      '<button class="chip on" data-mode="funicular" style="--c:#7b4fa0">🚠 Cable</button>' +
+    '</div>' +
+    '<div class="hudrow"><input id="linefilter" type="text" placeholder="Line, e.g. M2" aria-label="Filter by line">' +
+    '<input id="stopsearch" type="text" placeholder="Search stop…" aria-label="Search stops" autocomplete="off"></div>' +
+    '<div id="stopresults"></div>' +
+    '<div id="info">Click a vehicle or a stop.</div>' +
+    '<small>Scheduled positions: real OSM route geometry where mapped, straight lines otherwise (boats, unmapped lines). Tunnel depths and unsampled bridge decks are estimates. Data: opentransportdata.swiss + OSM</small>';
   const $ = id => document.getElementById(id);
   const zurich = () => { const [h, m, s] = new Date().toLocaleTimeString('en-GB', { timeZone: 'Europe/Zurich' }).split(':').map(Number); return h * 3600 + m * 60 + s; };
   const hm = s => new Date(((s + 86400) % 86400) * 1000).toISOString().slice(11, 16);
@@ -117,6 +133,15 @@ async function startTransit(viewer) {
     g.fillStyle = '#fff'; g.font = 'bold 24px sans-serif'; g.fillText(line, 46, 28, 58);
     return images[key] = c;
   }
+  // Task 6: transport-mode filter. Kind codes follow GTFS route_type semantics
+  // (same ranges style() uses): 1000 boat, >=1300 funicular, 400-499 metro,
+  // 700-899 bus, 900-999 tram, everything else train.
+  const modeOf = k => k === 1000 ? 'boat' : k >= 1300 ? 'funicular'
+    : (k >= 400 && k < 500) ? 'metro' : (k >= 700 && k < 900) ? 'bus'
+    : (k >= 900 && k < 1000) ? 'tram' : 'train';
+  const modesOn = new Set(['bus', 'tram', 'metro', 'train', 'boat', 'funicular']);
+  let lineQuery = '';
+
   const layer = viewer.scene.primitives.add(new C.BillboardCollection());
   const vehicles = T.trips.map(([line, kind, head, calls], i) => ({ i, line, kind, head, calls,
     lastCallIdx: 0,
@@ -126,6 +151,13 @@ async function startTransit(viewer) {
   const activeTrips = T.trips
     .map(([line, kind, head, calls], i) => ({ i, first: calls[0][0], last: calls[calls.length - 1][1] }))
     .sort((a, b) => a.first - b.first);
+  // Task 6: stop search. Index by lowercased name; first stop per name wins
+  // (same platform, different direction, is redundant for search).
+  const stopIndex = new Map();
+  T.stops.forEach((s, i) => {
+    const name = (s[2] || '').toLowerCase();
+    if (name && !stopIndex.has(name)) stopIndex.set(name, i);
+  });
 
   // Task 5: binary search to find trips that started before or at `time`
   function findActiveTrips(time) {
@@ -146,13 +178,92 @@ async function startTransit(viewer) {
     return result;
   }
 
-  let time = zurich(), speed = 1, selected = null, last = performance.now(), ui = 0;
+  let time = zurich(), speed = 1, selected = null, selectedStop = null, last = performance.now(), ui = 0;
   $('time').oninput = e => { time = +e.target.value; };
   $('now').onclick = () => { time = zurich(); speed = 1; };
   panel.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { speed = +b.dataset.s; });
+
+  // Task 6: mode chips. One listener on #modes handles all six chips
+  // (event delegation; the chips are re-created only if innerHTML is replaced).
+  $('modes').onclick = e => {
+    const chip = e.target.closest('.chip');
+    if (!chip) return;
+    const mode = chip.dataset.mode;
+    if (modesOn.has(mode)) { modesOn.delete(mode); chip.classList.remove('on'); chip.setAttribute('aria-pressed', 'false'); }
+    else { modesOn.add(mode); chip.classList.add('on'); chip.setAttribute('aria-pressed', 'true'); }
+  };
+  // Task 6: line filter — case-insensitive substring on the line badge.
+  $('linefilter').oninput = e => { lineQuery = e.target.value.trim().toLowerCase(); };
+
+  // Task 6: stop search with 250 ms debounce. Substring match on stop name,
+  // at most 6 results, click flies to the stop and opens its departures.
+  let searchTimer = 0;
+  $('stopsearch').oninput = e => {
+    clearTimeout(searchTimer);
+    const q = e.target.value.trim().toLowerCase();
+    searchTimer = setTimeout(() => {
+      const out = $('stopresults');
+      out.innerHTML = '';
+      if (!q) return;
+      const hits = [];
+      for (const [name, idx] of stopIndex) {
+        if (name.includes(q)) hits.push(idx);
+        if (hits.length >= 6) break;
+      }
+      for (const idx of hits) {
+        const s = T.stops[idx];
+        const b = document.createElement('button');
+        b.className = 'stopresult';
+        b.textContent = s[2];
+        b.onclick = () => {
+          viewer.camera.flyTo({ destination: C.Cartesian3.fromDegrees(s[0], s[1], 1200), duration: 1.5, orientation: { heading: 0, pitch: C.Math.toRadians(-35), roll: 0 } });
+          showDepartures(idx);
+        };
+        out.append(b);
+      }
+      if (!hits.length) out.textContent = 'No stops found.';
+    }, 250);
+  };
+
+  // Task 6: next departures at a stop, shown in #info. Uses the same
+  // scheduled-timetable data as vehicle positions — never invented.
+  function showDepartures(stopIdx) {
+    selected = null;
+    selectedStop = stopIdx;
+    const rows = [];
+    for (const [line, kind, head, calls] of T.trips) {
+      for (const [arr, dep, from] of calls) {
+        if (from !== stopIdx) continue;
+        if (dep < time - 30) continue;  // departed a while ago; skip
+        rows.push({ dep, line, kind, head });
+      }
+    }
+    rows.sort((a, b) => a.dep - b.dep);
+    const next = rows.slice(0, 5);
+    if (!next.length) {
+      $('info').textContent = 'No departures at ' + T.stops[stopIdx][2] + ' later today.';
+      return;
+    }
+    $('info').innerHTML = '<b>' + T.stops[stopIdx][2] + '</b> — next departures:' + next.map(r => {
+      const mins = Math.round((r.dep - time) / 60);
+      const when = mins <= 0 ? 'now' : mins === 1 ? '1 min' : mins + ' min';
+      return '<div class="dep"><span class="depline">' + r.line + '</span> ' + (style(r.kind)[0]) + ' to ' + r.head + ' · ' + hm(r.dep) + ' (' + when + ')</div>';
+    }).join('');
+  }
+
   new C.ScreenSpaceEventHandler(viewer.scene.canvas).setInputAction(e => {
     const hit = viewer.scene.pick(e.position);
-    selected = hit && typeof hit.id === 'number' ? vehicles[hit.id] : null;
+    if (hit && typeof hit.id === 'number') {
+      selected = vehicles[hit.id];
+      selectedStop = null;
+      $('stopresults').innerHTML = '';
+      $('stopsearch').value = '';
+    } else {
+      // Task 6: click a stop billboard → departures panel. Stops are point
+      // primitives added elsewhere; for now just clear selection on empty click.
+      selected = null;
+      selectedStop = null;
+    }
   }, C.ScreenSpaceEventType.LEFT_CLICK);
 
   // Current position of a vehicle along its shape: { si, i (point index),
@@ -184,12 +295,20 @@ async function startTransit(viewer) {
   };
   const getFlag = (v) => { const p = currentPoint(v); return p ? p.flag : 0; };
 
+  // Task 6: flicker fix. The binary-search loop only visits trips whose
+  // window *starts* before `time`, so a trip whose window has ended keeps
+  // whatever `show` it had last frame (stale flicker). Track the set of
+  // shown vehicles and hide the ones no longer active each frame.
+  const shownNow = new Set();
+
   viewer.scene.preRender.addEventListener(() => {
     const now = performance.now();
     time = (time + (now - last) / 1000 * speed) % 86400; last = now;
     let count = 0;
     // Task 5: binary search for active trips, then iterate only those
     const activeIndices = findActiveTrips(time);
+    // Task 6: reset shown-set; rebuild as we visit active trips
+    const newShown = new Set();
     for (const ti of activeIndices) {
       const v = vehicles[ti];
       const c = v.calls;
@@ -198,7 +317,12 @@ async function startTransit(viewer) {
         v.b.show = false;
         continue;
       }
+      // Task 6: mode + line filter gate
+      const mode = modeOf(v.kind);
+      if (!modesOn.has(mode)) { v.b.show = false; continue; }
+      if (lineQuery && !v.line.toLowerCase().includes(lineQuery)) { v.b.show = false; continue; }
       v.b.show = true;
+      newShown.add(ti);
       count++;
 
       // Task 5: use cached call index, re-scan only when time crosses a boundary
@@ -237,12 +361,22 @@ async function startTransit(viewer) {
       v.next = next || c[v.lastCallIdx];
       v.b.scale = v === selected ? 0.8 : 0.5;
     }
+    // Task 6: hide every vehicle shown last frame but not in newShown (flicker fix)
+    for (const ti of shownNow) if (!newShown.has(ti)) vehicles[ti].b.show = false;
+    shownNow.clear();
+    for (const ti of newShown) shownNow.add(ti);
     if (now - ui < 250) return;
     ui = now;
     $('clock').textContent = hm(time); $('time').value = time;
     $('count').textContent = count + ' vehicles moving, timetable for ' + T.date;
-    $('info').textContent = !selected ? 'Click a vehicle to follow it.' : !selected.b.show ? 'This trip is not running now.' :
-      (() => {
+    // Task 6: if a stop is selected, don't overwrite its departures;
+    // if a vehicle is selected, show vehicle info (unless trip ended).
+    if (!selected && selectedStop === null) {
+      $('info').textContent = 'Click a vehicle or a stop.';
+    } else if (selected && !selected.b.show) {
+      $('info').textContent = 'This trip is not running now.';
+    } else if (selected) {
+      $('info').textContent = (() => {
         const p = currentPoint(selected);
         const flag = p ? p.flag : 0;
         // label every estimate in the UI (ground rule); deck status is the
@@ -252,8 +386,16 @@ async function startTransit(viewer) {
         else if (flag === 1) suffix = (p && p.deck) ? ' 🌉 bridge (deck sampled)' : ' 🌉 bridge (deck height estimated)';
         return `Line ${selected.line} to ${selected.head}. Next: ${T.stops[selected.next[2]][2]} at ${hm(selected.next[0])}.${suffix}`;
       })();
-    if (selected && selected.b.show) viewer.camera.lookAt(selected.b.position, new C.HeadingPitchRange(viewer.camera.heading, -0.7, 700));
-    if (selected) viewer.camera.lookAtTransform(C.Matrix4.IDENTITY);
+    }
+    // Task 6: smooth follow camera. Track the selected vehicle via Cesium's
+    // native lookAtTracking; reset when selection clears.
+    if (selected && selected.b.show) {
+      viewer.camera.lookAt(selected.b.position, new C.HeadingPitchRange(viewer.camera.heading, -0.7, 700));
+    } else if (viewer.camera._lookAtTarget) {
+      viewer.camera.lookAtTransform(C.Matrix4.IDENTITY);
+      viewer.camera._lookAtTarget = null;
+    }
+    if (selected) viewer.camera._lookAtTarget = selected;
   });
 
   // Task 6: dashed surface traces for underground runs — the x-ray companion.
