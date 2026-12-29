@@ -188,22 +188,37 @@ async function startTransit(viewer) {
     const now = performance.now();
     time = (time + (now - last) / 1000 * speed) % 86400; last = now;
     let count = 0;
-    for (const v of vehicles) {
+    // Task 5: binary search for active trips, then iterate only those
+    const activeIndices = findActiveTrips(time);
+    for (const ti of activeIndices) {
+      const v = vehicles[ti];
       const c = v.calls;
-      v.b.show = time >= c[0][0] && time <= c[c.length - 1][1];
-      if (!v.b.show) continue;
+      // Check if trip is still running (last >= time)
+      if (time > c[c.length - 1][1]) {
+        v.b.show = false;
+        continue;
+      }
+      v.b.show = true;
       count++;
-      let i = 0;
-      while (i < c.length - 1 && time >= c[i + 1][0]) i++;
-      const [, dep, from] = c[i], next = c[i + 1];
+
+      // Task 5: use cached call index, re-scan only when time crosses a boundary
+      if (time < c[v.lastCallIdx][0]) {
+        // Time went backward (slider moved back), reset cache
+        v.lastCallIdx = 0;
+      }
+      while (v.lastCallIdx < c.length - 1 && time >= c[v.lastCallIdx + 1][0]) {
+        v.lastCallIdx++;
+      }
+      const [, dep, from] = c[v.lastCallIdx], next = c[v.lastCallIdx + 1];
+
       const ref = S ? S.trips[v.i] : null;
       const cart = ref ? shapeCart(ref[0]) : null;
       if (!next || time <= dep) {
-        v.b.position = cart ? cart[Math.floor(ref[1][i])] : pos[from];
+        v.b.position = cart ? cart[Math.floor(ref[1][v.lastCallIdx])] : pos[from];
       } else {
         const frac = Math.min(1, Math.max(0, (time - dep) / Math.max(1, next[0] - dep)));
         if (cart) {
-          const p0 = ref[1][i], p1 = ref[1][i + 1];
+          const p0 = ref[1][v.lastCallIdx], p1 = ref[1][v.lastCallIdx + 1];
           const pf = Math.min(cart.length - 1, p0 + (p1 - p0) * frac);
           const k = Math.min(cart.length - 2, Math.floor(pf));
           v.b.position = C.Cartesian3.lerp(cart[k], cart[k + 1], Math.min(1, pf - k), new C.Cartesian3());
@@ -219,7 +234,7 @@ async function startTransit(viewer) {
         v.b._xray = underground;
         v.b.color = underground ? C.Color.fromBytes(255, 255, 255, 115) : C.Color.WHITE;
       }
-      v.next = next || c[i];
+      v.next = next || c[v.lastCallIdx];
       v.b.scale = v === selected ? 0.8 : 0.5;
     }
     if (now - ui < 250) return;
