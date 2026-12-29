@@ -119,7 +119,32 @@ async function startTransit(viewer) {
   }
   const layer = viewer.scene.primitives.add(new C.BillboardCollection());
   const vehicles = T.trips.map(([line, kind, head, calls], i) => ({ i, line, kind, head, calls,
+    lastCallIdx: 0,
     b: layer.add({ id: i, show: false, image: badge(line, kind), scale: 0.5, position: pos[calls[0][2]], disableDepthTestDistance: Number.POSITIVE_INFINITY }) }));
+
+  // Task 5: precompute sorted trip windows for binary search
+  const activeTrips = T.trips
+    .map(([line, kind, head, calls], i) => ({ i, first: calls[0][0], last: calls[calls.length - 1][1] }))
+    .sort((a, b) => a.first - b.first);
+
+  // Task 5: binary search to find trips that started before or at `time`
+  function findActiveTrips(time) {
+    let lo = 0, hi = activeTrips.length - 1, idx = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (activeTrips[mid].first <= time) {
+        idx = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    const result = [];
+    for (let i = idx; i >= 0 && activeTrips[i].first <= time; i--) {
+      result.push(activeTrips[i].i);
+    }
+    return result;
+  }
 
   let time = zurich(), speed = 1, selected = null, last = performance.now(), ui = 0;
   $('time').oninput = e => { time = +e.target.value; };
