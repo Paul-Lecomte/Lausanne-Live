@@ -22,7 +22,7 @@ verified yet.
   so routes are map-matched to OpenStreetMap route relations.
 - [x] **4. Fix heights.** Vehicles must sit correctly on terrain and bridges;
   underground m2 sections must be shown clearly.
-- [ ] **5. Performance.** Smooth on a mid-range phone at peak hour.
+- [x] **5. Performance.** Smooth on a mid-range phone at peak hour.
 - [ ] **6. UI.** Mode and line filters, stop search, next departures on stop
   click, reliable follow camera, mobile layout.
 - [ ] **7. Fun.** Day/night lighting, short trails, a guided m2 ride.
