@@ -16,6 +16,30 @@ button{font:inherit;padding:7px 12px;border:0;background:#fff;color:#0f4c5c;curs
 button:focus-visible{outline:3px solid #f2b134}
 #status{position:fixed;left:12px;bottom:calc(40px + env(safe-area-inset-bottom,0px));background:#fff;color:#14232b;padding:6px 10px;max-width:80%}
 #status:empty{display:none}
+/* Task 6: HUD panel — mode chips, stop search, departures */
+.hud{position:fixed;right:12px;left:12px;bottom:calc(70px + env(safe-area-inset-bottom,0px));max-width:420px;margin-left:auto;background:#fff;color:#14232b;padding:12px;border-radius:8px;box-shadow:0 2px 8px rgba(0,0,0,.15);display:flex;flex-direction:column;gap:8px}
+.hudrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.hud input[type=range]{flex:1}
+.hud input[type=text]{flex:1;padding:6px 10px;border:1px solid #ccc;border-radius:4px;font:inherit}
+.hud button{padding:6px 12px;border:1px solid #ccc;background:#fff;color:#0f4c5c;border-radius:4px;cursor:pointer}
+.hud button:focus-visible{outline:3px solid #f2b134}
+#modes{display:flex;gap:6px;flex-wrap:wrap}
+.chip{padding:4px 10px;border-radius:12px;font-size:13px;border:1px solid #ccc;background:#f5f5f5}
+.chip.on{background:var(--c);color:#fff;border-color:var(--c)}
+#stopresults{display:flex;flex-direction:column;gap:4px;max-height:120px;overflow-y:auto}
+.stopresult{padding:6px 10px;border:1px solid #ddd;background:#fafafa;text-align:left;border-radius:4px;cursor:pointer;font-size:13px}
+.stopresult:hover{background:#e8f4f8}
+.dep{padding:4px 0;border-bottom:1px solid #eee;font-size:13px}
+.depline{font-weight:bold;color:#0f4c5c}
+/* Task 6: mobile layout — bottom sheet on narrow screens */
+@media (max-width:600px){
+  .hud{left:8px;right:8px;bottom:calc(60px + env(safe-area-inset-bottom,0px));padding:10px;font-size:13px}
+  .hudrow{flex-direction:column;align-items:stretch}
+  .hud button{width:100%}
+  #modes{justify-content:center}
+  nav{flex-wrap:wrap}
+  nav button{flex:1 1 auto;min-width:0}
+}
 </style>
 </head>
 <body>

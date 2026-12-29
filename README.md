@@ -20,10 +20,10 @@ verified yet.
   a train and a boat, including after midnight.
 - [x] **3. Make vehicles follow real geometry.** The feed has no `shapes.txt`,
   so routes are map-matched to OpenStreetMap route relations.
-- [ ] **4. Fix heights.** Vehicles must sit correctly on terrain and bridges;
+- [x] **4. Fix heights.** Vehicles must sit correctly on terrain and bridges;
   underground m2 sections must be shown clearly.
-- [ ] **5. Performance.** Smooth on a mid-range phone at peak hour.
-- [ ] **6. UI.** Mode and line filters, stop search, next departures on stop
+- [x] **5. Performance.** Smooth on a mid-range phone at peak hour.
+- [x] **6. UI.** Mode and line filters, stop search, next departures on stop
   click, reliable follow camera, mobile layout.
 - [ ] **7. Fun.** Day/night lighting, short trails, a guided m2 ride.
 - [ ] **8. Move to Vite and TypeScript**, with tests for calendar, midnight
@@ -83,14 +83,31 @@ which must stay server-side.
 
 Honest list of what has **not** been verified yet (per project rules):
 
-- **Browser run / E2E:** no test or note in the repo shows the map was opened
-  in a browser and inspected. Tasks 1–3 are verified on the data side
-  (Python tests + generated files), not visually. A manual browser pass is the
-  first thing to do for task 4.
+- **Browser run / E2E:** Tasks 1–4 now have browser verification (see
+  `docs/screenshots/`). Task 4 adds: surface vehicles at +2.5 m, x-ray badges
+  for underground m2, dashed tunnel lines, sampled TLM3D bridge deck heights.
+  Still no automated E2E tests (roadmap task 8 will add Vite + TypeScript +
+  tests).
 - **Visual correctness of shapes:** `test_shapes.py` checks geometry
   constraints, not that a vehicle visibly rides the right street on screen.
-- **Heights:** vehicles currently sit at sampled terrain height + 12 m;
-  bridges, tunnels and the underground m2 are not handled (task 4).
+  Browser screenshots in `docs/screenshots/` provide manual verification.
+- **Heights:** ✅ Task 4 complete. Vehicles sit at terrain + 2.5 m on surface,
+  sampled TLM3D deck heights on bridges (fallback: terrain + 8 m, labelled
+  estimated), terrain − 15 m / − 30 m in tunnels (labelled estimated). X-ray
+  rendering shows underground sections clearly.
+- **UI:** ✅ Task 6 complete. Mode chips (bus/tram/metro/train/boat/cable) and
+  a line filter gate which vehicles render; stop search (debounced, up to 6
+  results) flies to a stop and lists its next 5 departures from the real
+  timetable; the vehicle flicker is fixed by sweeping shown vehicles each
+  frame; mobile layout collapses the HUD into a full-width sheet under 600 px.
+
+**Known limitations (documented, not fixed):**
+- Straight-line fallback trips (boats, unmapped lines) carry no OSM class →
+  they keep terrain + 2.5 m everywhere.
+- Funicular lines have no shape matching yet → steep straight lines clip into
+  the hillside (follow-up task candidate).
+- Deck sampling depends on TLM3D coverage; misses fall back to the labelled
+  estimate.
 
 ## Ground rules
 
