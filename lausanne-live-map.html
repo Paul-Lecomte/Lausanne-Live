@@ -68,11 +68,14 @@ const report = (name, e) => { console.error(name, e); failed.push(name); status.
 
   startTransit(viewer).catch(e => report('the vehicles', e));
 
+  window.TILESETS = {};
   for (const [name, layer] of [['buildings', 'swissbuildings3d'], ['trees', 'vegetation'], ['bridges', 'swisstlm3d']]) {
     try {
       const tiles = await C.Cesium3DTileset.fromUrl(`https://3d.geo.admin.ch/ch.swisstopo.${layer}.3d/v1/tileset.json`);
       tiles.maximumScreenSpaceError = 12;
       scene.primitives.add(tiles);
+      window.TILESETS[name] = tiles;
+      if (name === 'bridges' && window.__bridgesReady) window.__bridgesReady(tiles);
     } catch (e) { report(name, e); }
   }
   if (!failed.length) status.textContent = '';

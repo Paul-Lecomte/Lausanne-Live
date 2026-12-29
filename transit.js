@@ -20,6 +20,9 @@ async function startTransit(viewer) {
   const S = (window.SHAPES && Array.isArray(window.SHAPES.trips)
     && window.SHAPES.trips.length === T.trips.length) ? window.SHAPES : null;
   const shapeCache = {};
+  // Task 5: TLM3D deck heights keyed "si:i" — consumed by shapeCart's build()
+  // so a late terrain sample can never clobber a sampled deck (ledger ruling)
+  const deckSample = {};
   function shapeCart(si) {
     if (si in shapeCache) return shapeCache[si];
     const pts = S.shapes[si];
@@ -28,12 +31,14 @@ async function startTransit(viewer) {
     const flags = (S.flags && S.flags[si]) ? S.flags[si] : null;
     const sc = pts.map(p => C.Cartographic.fromDegrees(p[0], p[1]));
     const heightsOf = (base) => sc.map((c, i) => {
+      const deck = deckSample[si + ':' + i];
+      if (deck !== undefined) return deck + 2.5;  // sampled TLM3D bridge deck
       const flag = flags ? flags[i] : 0;
       const h = base[i];
       if (flag === 2) return h - 15;   // underground, layer -1 (estimated)
       if (flag === 3) return h - 30;   // underground, layer <= -2 (estimated)
-      // Elevated and surface: TLM3D deck sampling lands in Task 5; until then
-      // elevated points ride terrain + 2.5 m like surface ones
+      // Elevated without a deck sample: rides terrain + 2.5 m, labelled
+      // "estimated" in the info panel
       return h + 2.5;
     });
     const build = () => {
@@ -49,6 +54,53 @@ async function startTransit(viewer) {
     });
     return null;
   }
+
+  // Task 5: TLM3D bridge deck sampling. The HTML page calls this when the
+  // bridges tileset finishes loading; defined inside startTransit because it
+  // needs S, shapeCache and deckSample (ledger ruling).
+  window.__bridgesReady = async (tileset) => {
+    if (!S || !S.shapes) return;
+    // collect every elevated point across all shapes
+    const elevatedPoints = [], elevatedIndices = [];
+    for (let si = 0; si < S.shapes.length; si++) {
+      const flags = (S.flags && S.flags[si]) ? S.flags[si] : null;
+      if (!flags) continue;
+      const pts = S.shapes[si];
+      for (let i = 0; i < pts.length; i++) {
+        if (flags[i] === 1) {  // elevated
+          elevatedPoints.push(C.Cartographic.fromDegrees(pts[i][0], pts[i][1]));
+          elevatedIndices.push([si, i]);
+        }
+      }
+    }
+    if (!elevatedPoints.length) return;
+    let heights;
+    try {
+      heights = await tileset.sampleHeightMostDetailed(elevatedPoints);
+    } catch (e) {
+      console.warn('TLM3D sampling failed, using estimated heights:', e);
+      return;
+    }
+    let sampled = 0;
+    for (let k = 0; k < elevatedIndices.length; k++) {
+      const h = heights ? heights[k] : null;
+      if (h === null || h === undefined || !isFinite(h)) continue;  // keep estimate
+      const [si, i] = elevatedIndices[k];
+      deckSample[si + ':' + i] = h;
+      sampled++;
+    }
+    // rebuild cached entries so deck heights take effect; shapes not yet
+    // cached pick the deck up when their terrain sample resolves
+    for (const si of new Set(elevatedIndices.map(e => e[0]))) {
+      delete shapeCache[si];
+      shapeCart(si);
+    }
+    console.log('TLM3D tileset ready, sampled ' + sampled + '/' +
+                elevatedIndices.length + ' bridge deck points');
+  };
+  // the tileset may have loaded before startTransit got this far — cover both
+  // load orderings (ledger ruling on the Task 4/5 race)
+  if (window.TILESETS && window.TILESETS.bridges) window.__bridgesReady(window.TILESETS.bridges);
 
   const style = k => k === 1000 ? ['⛴️', '#1d70b8'] : k >= 1300 ? ['🚠', '#7b4fa0'] : (k >= 400 && k < 500) ? ['🚇', '#d6336c'] : (k >= 700 && k < 900) ? ['🚌', '#e8890c'] : (k >= 900 && k < 1000) ? ['🚊', '#2b8a3e'] : ['🚆', '#c92a2a'];
   const images = {};
@@ -77,29 +129,34 @@ async function startTransit(viewer) {
     selected = hit && typeof hit.id === 'number' ? vehicles[hit.id] : null;
   }, C.ScreenSpaceEventType.LEFT_CLICK);
 
-  // Surface class (0-3) of a vehicle's current position; 0 when unknown or
-  // off-geometry. Defined at startTransit scope: the info panel and Task 6's
-  // badge tint both consume it (ledger ruling).
-  const getFlag = (v) => {
-    if (!S || !S.trips[v.i]) return 0;
+  // Current position of a vehicle along its shape: { si, i (point index),
+  // flag (0-3 surface class), deck (TLM3D height sampled for this point) }.
+  // null when the trip has no shape. Defined at startTransit scope: the info
+  // panel and Task 6's badge tint both consume it (ledger ruling).
+  const currentPoint = (v) => {
+    if (!S || !S.trips[v.i]) return null;
     const [si, poss] = S.trips[v.i];
-    const flags = (S.flags && S.flags[si]) ? S.flags[si] : null;
-    if (!flags) return 0;
+    const pts = S.shapes[si];
+    if (!pts || !pts.length) return null;
     // Find current position in the trip's call sequence
     const c = v.calls;
     let i = 0;
     while (i < c.length - 1 && time >= c[i + 1][0]) i++;
     const [, dep] = c[i], next = c[i + 1];
+    let pf;
     if (!next || time <= dep) {
-      const pos = poss[i];
-      return flags[Math.floor(pos)] || 0;
+      pf = poss[i];
     } else {
       const frac = Math.min(1, Math.max(0, (time - dep) / Math.max(1, next[0] - dep)));
-      const p0 = poss[i], p1 = poss[i + 1];
-      const pf = p0 + (p1 - p0) * frac;
-      return flags[Math.floor(pf)] || 0;
+      pf = poss[i] + (poss[i + 1] - poss[i]) * frac;
     }
+    const pi = Math.min(pts.length - 1, Math.max(0, Math.floor(pf)));
+    const flags = (S.flags && S.flags[si]) ? S.flags[si] : null;
+    return { si, i: pi,
+      flag: flags ? (flags[pi] || 0) : 0,
+      deck: deckSample[si + ':' + pi] !== undefined };
   };
+  const getFlag = (v) => { const p = currentPoint(v); return p ? p.flag : 0; };
 
   viewer.scene.preRender.addEventListener(() => {
     const now = performance.now();
@@ -137,9 +194,13 @@ async function startTransit(viewer) {
     $('count').textContent = count + ' vehicles moving, timetable for ' + T.date;
     $('info').textContent = !selected ? 'Click a vehicle to follow it.' : !selected.b.show ? 'This trip is not running now.' :
       (() => {
-        const flag = getFlag(selected);
-        // Task 5 adds the elevated-deck status once TLM3D sampling lands
-        const suffix = (flag === 2 || flag === 3) ? ' 🚇 tunnel (depth estimated)' : '';
+        const p = currentPoint(selected);
+        const flag = p ? p.flag : 0;
+        // label every estimate in the UI (ground rule); deck status is the
+        // per-point truth, not merely "tileset loaded" (ledger ruling)
+        let suffix = '';
+        if (flag === 2 || flag === 3) suffix = ' 🚇 tunnel (depth estimated)';
+        else if (flag === 1) suffix = (p && p.deck) ? ' 🌉 bridge (deck sampled)' : ' 🌉 bridge (deck height estimated)';
         return `Line ${selected.line} to ${selected.head}. Next: ${T.stops[selected.next[2]][2]} at ${hm(selected.next[0])}.${suffix}`;
       })();
     if (selected && selected.b.show) viewer.camera.lookAt(selected.b.position, new C.HeadingPitchRange(viewer.camera.heading, -0.7, 700));
