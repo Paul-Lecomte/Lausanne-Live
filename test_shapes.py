@@ -163,6 +163,77 @@ def test_way_classification():
     assert classify_way_tags({"covered": "yes"}) == 0  # conservative
 
 
+def test_simplify_carries_classes():
+    """Simplify must keep classes aligned with points."""
+    from build_shapes import simplify
+
+    # Non-collinear zigzag: with tol=0.0 Douglas-Peucker (strict >) keeps every
+    # point; collinear points would all be dropped regardless of tol.
+    pts = [(0, 0), (1, 0.1), (2, 0), (3, 0.1), (4, 0)]
+    classes = [0, 1, 1, 1, 0]  # middle three are elevated
+
+    # Simplify with tight tolerance (should keep all points)
+    s_pts, s_cls = simplify(pts, 0.0, classes)
+    assert len(s_pts) == len(pts)
+    assert s_cls == classes
+
+    # Simplify with loose tolerance (should drop middle points)
+    s_pts2, s_cls2 = simplify(pts, 0.5, classes)
+    assert len(s_pts2) < len(pts)
+    assert len(s_pts2) == len(s_cls2)
+    # Endpoints always kept, so first and last class should match
+    assert s_cls2[0] == 0  # first point class
+    assert s_cls2[-1] == 0  # last point class
+
+
+def test_flags_alignment(shapes):
+    """Flags array (if present) must be parallel to shapes array.
+
+    Per the plan's ledger ruling: flag values are 0-3 (0 = surface points
+    inside a flagged shape), and a non-null entry must contain at least one
+    non-surface class — all-surface shapes get a null entry, not a zero list.
+    """
+    shapes_list = shapes["shapes"]
+    flags = shapes.get("flags")
+
+    if flags is not None:
+        assert len(flags) == len(shapes_list), \
+            "flags array must be same length as shapes"
+        for i, (shape, flag) in enumerate(zip(shapes_list, flags)):
+            if flag is not None:
+                assert len(flag) == len(shape), \
+                    f"shape {i}: flag length must match point count"
+                assert all(f in (0, 1, 2, 3) for f in flag), \
+                    f"shape {i}: flags must be 0, 1, 2, or 3"
+                assert any(f > 0 for f in flag), \
+                    f"shape {i}: non-null flags must have >=1 non-surface point"
+
+
+def test_m2_underground_present(transit, shapes):
+    """At least one m2 trip must have underground flags (Task 4 heights)."""
+    flags = shapes.get("flags")
+    if flags is None:
+        pytest.skip("No flags in shapes.js (no non-surface points)")
+
+    trips = shapes["trips"]
+    m2_indices = [i for i, t in enumerate(transit["trips"])
+                  if t[0] == "M2" and t[1] == 401]
+    assert m2_indices, "no M2/401 trips in data.js"
+
+    found_underground = False
+    for i in m2_indices:
+        trip_ref = trips[i]
+        if trip_ref is None:
+            continue
+        si = trip_ref[0]
+        if si < len(flags) and flags[si] is not None:
+            if any(f in (2, 3) for f in flags[si]):
+                found_underground = True
+                break
+
+    assert found_underground, "No m2 trip has underground flags"
+
+
 def test_shapes_are_deduplicated_per_direction(shapes):
     """One polyline per (line, kind, direction), reused by all its trips —
     guards against per-trip copies bloating the payload."""
