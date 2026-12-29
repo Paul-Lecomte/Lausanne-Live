@@ -4,14 +4,14 @@ async function startTransit(viewer) {
   panel.style.cssText = 'position:fixed;right:12px;left:12px;bottom:calc(70px + env(safe-area-inset-bottom,0px));max-width:420px;margin-left:auto;background:#fff;color:#14232b;padding:12px';
   document.body.append(panel);
   if (!T) { panel.textContent = 'No timetable yet. Run build_data.py, then reload.'; return; }
-  panel.innerHTML = '<b id="clock"></b> <span id="count"></span><br><input id="time" type="range" min="0" max="86399" step="60" style="width:100%" aria-label="Time of day"><div><button data-s="1">1×</button> <button data-s="10">10×</button> <button data-s="60">60×</button> <button id="now">Now</button></div><div id="info">Click a vehicle to follow it.</div><small>Scheduled positions: real OSM route geometry where mapped, straight lines otherwise (boats, unmapped lines). Data: opentransportdata.swiss + OSM</small>';
+  panel.innerHTML = '<b id="clock"></b> <span id="count"></span><br><input id="time" type="range" min="0" max="86399" step="60" style="width:100%" aria-label="Time of day"><div><button data-s="1">1×</button> <button data-s="10">10×</button> <button data-s="60">60×</button> <button id="now">Now</button></div><div id="info">Click a vehicle to follow it.</div><small>Scheduled positions: real OSM route geometry where mapped, straight lines otherwise (boats, unmapped lines). Tunnel depths and unsampled bridge decks are estimates. Data: opentransportdata.swiss + OSM</small>';
   const $ = id => document.getElementById(id);
   const zurich = () => { const [h, m, s] = new Date().toLocaleTimeString('en-GB', { timeZone: 'Europe/Zurich' }).split(':').map(Number); return h * 3600 + m * 60 + s; };
   const hm = s => new Date(((s + 86400) % 86400) * 1000).toISOString().slice(11, 16);
 
   const carto = T.stops.map(s => C.Cartographic.fromDegrees(s[0], s[1]));
   try { await C.sampleTerrain(viewer.terrainProvider, 13, carto); } catch (e) { console.warn(e); }
-  const pos = carto.map(c => C.Cartesian3.fromRadians(c.longitude, c.latitude, (c.height || 600) + 12));
+  const pos = carto.map(c => C.Cartesian3.fromRadians(c.longitude, c.latitude, (c.height || 600) + 2.5));
 
   // Task 3: real geometry from OSM route matching (build_shapes.py -> shapes.js).
   // S.trips[i] is null (straight-line fallback) or [shapeIdx, [posPerCall, ...]]
@@ -23,13 +23,29 @@ async function startTransit(viewer) {
   function shapeCart(si) {
     if (si in shapeCache) return shapeCache[si];
     const pts = S.shapes[si];
+    // Task 4 heights: per-point surface class (0 surface, 1 elevated,
+    // 2 underground layer -1, 3 underground layer <= -2); null = all surface
+    const flags = (S.flags && S.flags[si]) ? S.flags[si] : null;
     const sc = pts.map(p => C.Cartographic.fromDegrees(p[0], p[1]));
+    const heightsOf = (base) => sc.map((c, i) => {
+      const flag = flags ? flags[i] : 0;
+      const h = base[i];
+      if (flag === 2) return h - 15;   // underground, layer -1 (estimated)
+      if (flag === 3) return h - 30;   // underground, layer <= -2 (estimated)
+      // Elevated and surface: TLM3D deck sampling lands in Task 5; until then
+      // elevated points ride terrain + 2.5 m like surface ones
+      return h + 2.5;
+    });
     const build = () => {
-      shapeCache[si] = sc.map(c => C.Cartesian3.fromRadians(c.longitude, c.latitude, (c.height || 600) + 12));
+      const heights = heightsOf(sc.map(c => c.height || 600));
+      shapeCache[si] = sc.map((c, i) =>
+        C.Cartesian3.fromRadians(c.longitude, c.latitude, heights[i]));
     };
     // async: until the terrain sample resolves, callers fall back to straight lines
     C.sampleTerrain(viewer.terrainProvider, 12, sc).then(build).catch(() => {
-      shapeCache[si] = sc.map(c => C.Cartesian3.fromRadians(c.longitude, c.latitude, 612));
+      const heights = heightsOf(sc.map(() => 600));
+      shapeCache[si] = sc.map((c, i) =>
+        C.Cartesian3.fromRadians(c.longitude, c.latitude, heights[i]));
     });
     return null;
   }
@@ -60,6 +76,30 @@ async function startTransit(viewer) {
     const hit = viewer.scene.pick(e.position);
     selected = hit && typeof hit.id === 'number' ? vehicles[hit.id] : null;
   }, C.ScreenSpaceEventType.LEFT_CLICK);
+
+  // Surface class (0-3) of a vehicle's current position; 0 when unknown or
+  // off-geometry. Defined at startTransit scope: the info panel and Task 6's
+  // badge tint both consume it (ledger ruling).
+  const getFlag = (v) => {
+    if (!S || !S.trips[v.i]) return 0;
+    const [si, poss] = S.trips[v.i];
+    const flags = (S.flags && S.flags[si]) ? S.flags[si] : null;
+    if (!flags) return 0;
+    // Find current position in the trip's call sequence
+    const c = v.calls;
+    let i = 0;
+    while (i < c.length - 1 && time >= c[i + 1][0]) i++;
+    const [, dep] = c[i], next = c[i + 1];
+    if (!next || time <= dep) {
+      const pos = poss[i];
+      return flags[Math.floor(pos)] || 0;
+    } else {
+      const frac = Math.min(1, Math.max(0, (time - dep) / Math.max(1, next[0] - dep)));
+      const p0 = poss[i], p1 = poss[i + 1];
+      const pf = p0 + (p1 - p0) * frac;
+      return flags[Math.floor(pf)] || 0;
+    }
+  };
 
   viewer.scene.preRender.addEventListener(() => {
     const now = performance.now();
@@ -96,7 +136,12 @@ async function startTransit(viewer) {
     $('clock').textContent = hm(time); $('time').value = time;
     $('count').textContent = count + ' vehicles moving, timetable for ' + T.date;
     $('info').textContent = !selected ? 'Click a vehicle to follow it.' : !selected.b.show ? 'This trip is not running now.' :
-      `Line ${selected.line} to ${selected.head}. Next: ${T.stops[selected.next[2]][2]} at ${hm(selected.next[0])}.`;
+      (() => {
+        const flag = getFlag(selected);
+        // Task 5 adds the elevated-deck status once TLM3D sampling lands
+        const suffix = (flag === 2 || flag === 3) ? ' 🚇 tunnel (depth estimated)' : '';
+        return `Line ${selected.line} to ${selected.head}. Next: ${T.stops[selected.next[2]][2]} at ${hm(selected.next[0])}.${suffix}`;
+      })();
     if (selected && selected.b.show) viewer.camera.lookAt(selected.b.position, new C.HeadingPitchRange(viewer.camera.heading, -0.7, 700));
     if (selected) viewer.camera.lookAtTransform(C.Matrix4.IDENTITY);
   });
