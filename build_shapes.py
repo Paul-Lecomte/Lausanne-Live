@@ -146,11 +146,15 @@ def unscale(xy):
             round(xy[1] / KM_PER_DEG, 5))
 
 
-def simplify(points, tol):
-    """Iterative Douglas-Peucker on scaled (km) points; keeps endpoints."""
+def simplify(points, tol, classes=None):
+    """Iterative Douglas-Peucker on scaled (km) points; keeps endpoints.
+
+    If classes is provided, returns (simplified_points, kept_classes).
+    Otherwise returns simplified_points (backward compatible).
+    """
     n = len(points)
     if n <= 2:
-        return points
+        return (points, classes) if classes is not None else points
     keep = [False] * n
     keep[0] = keep[-1] = True
     stack = [(0, n - 1)]
@@ -175,7 +179,11 @@ def simplify(points, tol):
             keep[best_k] = True
             stack.append((i, best_k))
             stack.append((best_k, j))
-    return [p for p, k in zip(points, keep) if k]
+    result_pts = [p for p, k in zip(points, keep) if k]
+    if classes is not None:
+        result_cls = [c for c, k in zip(classes, keep) if k]
+        return (result_pts, result_cls)
+    return result_pts
 
 
 def project_stop(px, py, poly):
@@ -359,14 +367,13 @@ def main():
             if len(pts) < 2:
                 polys[r["id"]] = None
                 continue
-            pts = simplify(pts, SIMIFY_TOL_KM)
+            pts, classes = simplify(pts, SIMIFY_TOL_KM, classes)
             # orient: the sample trip's stops should project increasingly
             proj = [project_stop(*scale(stops[s]), pts) for s in sample_stops]
             got = [(i, p[0]) for i, p in enumerate(proj) if p]
             if len(got) >= 2 and got[-1][1] < got[0][1]:
                 pts = pts[::-1]
-            # NOTE: classes are still pre-simplify here; task 2 makes simplify
-            # carry them so pts and classes stay aligned.
+                classes = classes[::-1]
             polys[r["id"]] = {"pts": pts, "missing": missing, "classes": classes,
                               "n_members": len(members.get(r["id"], []))}
 

@@ -163,6 +163,29 @@ def test_way_classification():
     assert classify_way_tags({"covered": "yes"}) == 0  # conservative
 
 
+def test_simplify_carries_classes():
+    """Simplify must keep classes aligned with points."""
+    from build_shapes import simplify
+
+    # Non-collinear zigzag: with tol=0.0 Douglas-Peucker (strict >) keeps every
+    # point; collinear points would all be dropped regardless of tol.
+    pts = [(0, 0), (1, 0.1), (2, 0), (3, 0.1), (4, 0)]
+    classes = [0, 1, 1, 1, 0]  # middle three are elevated
+
+    # Simplify with tight tolerance (should keep all points)
+    s_pts, s_cls = simplify(pts, 0.0, classes)
+    assert len(s_pts) == len(pts)
+    assert s_cls == classes
+
+    # Simplify with loose tolerance (should drop middle points)
+    s_pts2, s_cls2 = simplify(pts, 0.5, classes)
+    assert len(s_pts2) < len(pts)
+    assert len(s_pts2) == len(s_cls2)
+    # Endpoints always kept, so first and last class should match
+    assert s_cls2[0] == 0  # first point class
+    assert s_cls2[-1] == 0  # last point class
+
+
 def test_shapes_are_deduplicated_per_direction(shapes):
     """One polyline per (line, kind, direction), reused by all its trips —
     guards against per-trip copies bloating the payload."""
