@@ -185,6 +185,14 @@ async function startTransit(viewer) {
           v.b.position = C.Cartesian3.lerp(pos[from], pos[next[2]], frac, new C.Cartesian3());
         }
       }
+      // X-ray badges (Task 6): underground vehicles render translucent so the
+      // badge reads as "seen through" the terrain; toggle-guarded so the Color
+      // is not reallocated every frame
+      const underground = getFlag(v) >= 2;
+      if (v.b._xray !== underground) {
+        v.b._xray = underground;
+        v.b.color = underground ? C.Color.fromBytes(255, 255, 255, 115) : C.Color.WHITE;
+      }
       v.next = next || c[i];
       v.b.scale = v === selected ? 0.8 : 0.5;
     }
@@ -206,4 +214,56 @@ async function startTransit(viewer) {
     if (selected && selected.b.show) viewer.camera.lookAt(selected.b.position, new C.HeadingPitchRange(viewer.camera.heading, -0.7, 700));
     if (selected) viewer.camera.lookAtTransform(C.Matrix4.IDENTITY);
   });
+
+  // Task 6: dashed surface traces for underground runs — the x-ray companion.
+  // Async (ledger ruling): terrain is sampled first so lines sit at
+  // terrain+3 m; unsampled Cartographic heights would float at ellipsoid+3.
+  async function createTunnelLines() {
+    if (!S || !S.flags) return;
+    // collect every underground run of >= 2 consecutive points
+    const runs = [];
+    for (let si = 0; si < S.shapes.length; si++) {
+      const flags = S.flags[si];
+      if (!flags) continue;
+      const pts = S.shapes[si];
+      let runStart = -1;
+      for (let i = 0; i <= pts.length; i++) {
+        const isUnderground = i < pts.length && (flags[i] === 2 || flags[i] === 3);
+        if (isUnderground && runStart === -1) {
+          runStart = i;
+        } else if (!isUnderground && runStart !== -1) {
+          if (i - runStart >= 2) runs.push(pts.slice(runStart, i));
+          runStart = -1;
+        }
+      }
+    }
+    if (!runs.length) return;
+    const allPts = runs.flat().map(p => C.Cartographic.fromDegrees(p[0], p[1]));
+    let sampled;
+    try {
+      sampled = await C.sampleTerrain(viewer.terrainProvider, 12, allPts);
+    } catch (e) {
+      console.warn('tunnel line terrain sample failed:', e);
+      sampled = allPts;
+    }
+    const tunnelColor = C.Color.fromCssColorString('#d6336c').withAlpha(0.7);
+    let material;
+    try {
+      material = new C.PolylineDashMaterialProperty({ color: tunnelColor, dashLength: 16.0 });
+    } catch (e) {
+      material = tunnelColor;  // spec-sanctioned fallback: translucent solid
+    }
+    let k = 0;
+    for (const run of runs) {
+      const positions = run.map(p => {
+        const c = sampled[k++];
+        return C.Cartesian3.fromRadians(c.longitude, c.latitude, (c.height || 600) + 3);
+      });
+      viewer.entities.add({
+        polyline: { positions, width: 4, material, clampToGround: false }
+      });
+    }
+    console.log('tunnel surface lines drawn:', runs.length);
+  }
+  createTunnelLines().catch(e => console.warn('tunnel lines:', e));
 }
