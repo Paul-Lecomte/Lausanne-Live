@@ -37,9 +37,10 @@ async function startTransit(viewer) {
       const h = base[i];
       if (flag === 2) return h - 15;   // underground, layer -1 (estimated)
       if (flag === 3) return h - 30;   // underground, layer <= -2 (estimated)
-      // Elevated without a deck sample: rides terrain + 2.5 m, labelled
-      // "estimated" in the info panel
-      return h + 2.5;
+      // Elevated without a deck sample: terrain + 8 m, labelled "estimated"
+      // in the info panel (spec: unsampled bridge decks)
+      if (flag === 1) return h + 8;
+      return h + 2.5;                  // surface
     });
     const build = () => {
       const heights = heightsOf(sc.map(c => c.height || 600));
