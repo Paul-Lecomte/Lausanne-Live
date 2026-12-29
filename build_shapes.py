@@ -41,7 +41,7 @@ KM_PER_DEG = 111.320
 COS_LAT0 = math.cos(math.radians(LAT0))
 SIMIFY_TOL_KM = 0.0045      # Douglas-Peucker tolerance (~4.5 m)
 STOP_MAX_DEV_KM = 0.120     # a stop may be at most 120 m from the polyline
-CACHE_MAX_AGE_S = 6 * 3600
+CACHE_MAX_AGE_S = 72 * 3600  # 72 h: task 9 rebuilds daily; 6 h would re-fetch all of Overpass
 CACHE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                          ".osm_cache")
 UA = {"User-Agent": "lausanne-live-map/1.0 (portfolio project)"}
@@ -393,7 +393,7 @@ def main():
                     projections[(r["id"], s)] = pr[0]
 
     # assign shapes per trip
-    shapes_out, shape_of = [], {}
+    shapes_out, shape_of, flags_out = [], {}, []
     trip_refs = []
     stats = {"shaped": 0, "no_rel": 0, "no_proj": 0, "nonmono": 0}
     per_line = {}
@@ -429,6 +429,10 @@ def main():
             per_line.setdefault(key, _new_line_stats())[reason] += 1
             continue
         rid, poss, rev = chosen
+        # classes parallel to this relation's points; an all-surface shape
+        # gets a null entry, not a zero list (ledger ruling, Task 3)
+        shape_classes = polys[rid]["classes"]
+        flag_entry = shape_classes if any(c > 0 for c in shape_classes) else None
         # emit only the orientation a trip actually uses — emitting both would
         # leave an orphan polyline whenever a relation's first trip is reversed
         if rev:
@@ -436,6 +440,8 @@ def main():
             if rev_key not in shape_of:
                 shapes_out.append(
                     [unscale(p) for p in reversed(polys[rid]["pts"])])
+                flags_out.append(
+                    list(reversed(flag_entry)) if flag_entry else None)
                 shape_of[rev_key] = len(shapes_out) - 1
             si = shape_of[rev_key]
             n = len(shapes_out[si]) - 1
@@ -446,6 +452,7 @@ def main():
         else:
             if rid not in shape_of:
                 shapes_out.append([unscale(p) for p in polys[rid]["pts"]])
+                flags_out.append(flag_entry)
                 shape_of[rid] = len(shapes_out) - 1
             si = shape_of[rid]
         trip_refs.append([si, [round(p, 3) for p in poss]])
@@ -453,6 +460,9 @@ def main():
         per_line.setdefault(key, _new_line_stats())["shaped"] += 1
 
     out = {"shapes": shapes_out, "trips": trip_refs}
+    # only emit flags if at least one shape has non-surface points
+    if any(cls is not None for cls in flags_out):
+        out["flags"] = flags_out
     with open("shapes.js", "w", encoding="utf-8") as f:
         f.write("window.SHAPES=" + json.dumps(out, separators=(",", ":"),
                                               ensure_ascii=False) + ";\n")
