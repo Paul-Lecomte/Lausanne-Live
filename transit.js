@@ -5,22 +5,25 @@ async function startTransit(viewer) {
   document.body.append(panel);
   if (!T) { panel.textContent = 'No timetable yet. Run build_data.py, then reload.'; return; }
   panel.innerHTML =
-    '<div class="hudrow"><b id="clock"></b> <span id="count"></span></div>' +
+    '<div class="hudhead"><span id="clock"></span><span id="count"></span></div>' +
     '<input id="time" type="range" min="0" max="86399" step="60" aria-label="Time of day">' +
-    '<div class="hudrow"><button data-s="1">1×</button> <button data-s="10">10×</button> <button data-s="60">60×</button> <button id="now">Now</button></div>' +
+    '<div class="seg" role="group" aria-label="Playback speed">' +
+      '<button data-s="1">1×</button><button data-s="10">10×</button><button data-s="60">60×</button>' +
+      '<button id="now">Now</button></div>' +
     '<div id="modes" role="group" aria-label="Filter by transport mode">' +
-      '<button class="chip on" data-mode="bus" style="--c:#e8890c">🚌 Bus</button>' +
-      '<button class="chip on" data-mode="tram" style="--c:#2b8a3e">🚊 Tram</button>' +
-      '<button class="chip on" data-mode="metro" style="--c:#d6336c">🚇 Metro</button>' +
-      '<button class="chip on" data-mode="train" style="--c:#c92a2a">🚆 Train</button>' +
-      '<button class="chip on" data-mode="boat" style="--c:#1d70b8">⛴ Boat</button>' +
-      '<button class="chip on" data-mode="funicular" style="--c:#7b4fa0">🚠 Cable</button>' +
+      '<button class="chip on" data-mode="bus" style="--c:var(--bus)" aria-pressed="true"><i aria-hidden="true"></i>Bus</button>' +
+      '<button class="chip on" data-mode="tram" style="--c:var(--tram)" aria-pressed="true"><i aria-hidden="true"></i>Tram</button>' +
+      '<button class="chip on" data-mode="metro" style="--c:var(--metro)" aria-pressed="true"><i aria-hidden="true"></i>Metro</button>' +
+      '<button class="chip on" data-mode="train" style="--c:var(--train)" aria-pressed="true"><i aria-hidden="true"></i>Train</button>' +
+      '<button class="chip on" data-mode="boat" style="--c:var(--boat)" aria-pressed="true"><i aria-hidden="true"></i>Boat</button>' +
+      '<button class="chip on" data-mode="funicular" style="--c:var(--funicular)" aria-pressed="true"><i aria-hidden="true"></i>Cable</button>' +
     '</div>' +
-    '<div class="hudrow"><input id="linefilter" type="text" placeholder="Line, e.g. M2" aria-label="Filter by line">' +
-    '<input id="stopsearch" type="text" placeholder="Search stop…" aria-label="Search stops" autocomplete="off"></div>' +
+    '<div class="fields">' +
+    '<input id="linefilter" type="text" placeholder="Line, e.g. M2" aria-label="Filter by line">' +
+    '<input id="stopsearch" type="text" placeholder="Search stops…" aria-label="Search stops" autocomplete="off"></div>' +
     '<div id="stopresults"></div>' +
-    '<div id="info">Click a vehicle or a stop.</div>' +
-    '<small>Scheduled positions: real OSM route geometry where mapped, straight lines otherwise (boats, unmapped lines). Tunnel depths and unsampled bridge decks are estimates. Data: opentransportdata.swiss + OSM</small>';
+    '<div id="info" class="info">Click a vehicle or a stop.</div>' +
+    '<p class="fineprint">Scheduled positions: real OSM route geometry where mapped, straight lines otherwise (boats, unmapped lines). Tunnel depths and unsampled bridge decks are estimates. Data: opentransportdata.swiss + OSM</p>';
   const $ = id => document.getElementById(id);
   const zurich = () => { const [h, m, s] = new Date().toLocaleTimeString('en-GB', { timeZone: 'Europe/Zurich' }).split(':').map(Number); return h * 3600 + m * 60 + s; };
   const hm = s => new Date(((s + 86400) % 86400) * 1000).toISOString().slice(11, 16);
@@ -119,22 +122,77 @@ async function startTransit(viewer) {
   // load orderings (ledger ruling on the Task 4/5 race)
   if (window.TILESETS && window.TILESETS.bridges) window.__bridgesReady(window.TILESETS.bridges);
 
-  const style = k => k === 1000 ? ['⛴️', '#1d70b8'] : k >= 1300 ? ['🚠', '#7b4fa0'] : (k >= 400 && k < 500) ? ['🚇', '#d6336c'] : (k >= 700 && k < 900) ? ['🚌', '#e8890c'] : (k >= 900 && k < 1000) ? ['🚊', '#2b8a3e'] : ['🚆', '#c92a2a'];
+  // UI redesign: mode colors shared by badges, chips and departure rows.
+  const MODE_COLORS = { bus: '#f59f00', tram: '#40c057', metro: '#f06595', train: '#ff6b6b', boat: '#4dabf7', funicular: '#b197fc' };
+  const modeColor = k => MODE_COLORS[modeOf(k)];
+  // Lighten a hex color by amt% toward white (badge gradient top)
+  const lighten = (hex, amt) => {
+    const n = parseInt(hex.slice(1), 16);
+    const f = v => Math.min(255, Math.round(v + (255 - v) * amt / 100));
+    return 'rgb(' + f(n >> 16 & 255) + ',' + f(n >> 8 & 255) + ',' + f(n & 255) + ')';
+  };
+  // White pictogram centered on (0,0) in a ~26px box; `color` is the badge
+  // fill, used for cut-out details (windows, wheels) so they read at small sizes.
+  function drawIcon(g, mode, color) {
+    g.save();
+    g.fillStyle = '#fff'; g.strokeStyle = '#fff';
+    const box = (x, y, w, h, r) => { g.beginPath(); g.roundRect(x, y, w, h, r); g.fill(); };
+    const wheel = (x, y, r) => { g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); };
+    if (mode === 'bus') {
+      box(-11, -7, 22, 12, 3);
+      g.fillStyle = color; g.fillRect(-8, -4, 6, 5); g.fillRect(2, -4, 6, 5);
+      g.fillStyle = '#fff'; wheel(-6, 6, 2.6); wheel(6, 6, 2.6);
+    } else if (mode === 'tram') {
+      g.lineWidth = 2; g.beginPath(); g.moveTo(0, -6); g.lineTo(-5, -12); g.moveTo(0, -6); g.lineTo(5, -12); g.stroke();
+      box(-10, -6, 20, 12, 3);
+      g.fillStyle = color; g.fillRect(-7, -3, 5, 5); g.fillRect(2, -3, 5, 5);
+      g.fillStyle = '#fff'; wheel(-5, 7, 2.4); wheel(5, 7, 2.4);
+    } else if (mode === 'metro') {
+      g.font = '800 21px Inter, system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText('M', 0, 1);
+    } else if (mode === 'train') {
+      g.beginPath(); g.moveTo(-10, -7); g.lineTo(4, -7); g.quadraticCurveTo(11, -7, 11, 1); g.lineTo(11, 3); g.lineTo(-10, 3); g.closePath(); g.fill();
+      g.fillStyle = color; g.fillRect(-7, -4, 5, 4); g.fillRect(0, -4, 5, 4);
+      g.fillStyle = '#fff'; wheel(-5, 6, 2.4); wheel(6, 6, 2.4);
+    } else if (mode === 'boat') {
+      box(-5, -6, 9, 7, 1.5);
+      g.fillRect(6, -6, 2.5, 7);
+      g.beginPath(); g.moveTo(-12, 2); g.lineTo(12, 2); g.lineTo(7, 8); g.lineTo(-8, 8); g.closePath(); g.fill();
+    } else { // funicular
+      g.lineWidth = 2; g.beginPath(); g.moveTo(-12, -9); g.lineTo(12, -9); g.stroke();
+      g.save(); g.rotate(-0.1);
+      box(-6, -6, 12, 13, 2.5);
+      g.fillStyle = color; g.fillRect(-3.5, -3, 7, 5);
+      g.restore();
+    }
+    g.restore();
+  }
   const images = {};
+  // Vehicle badge: 2x-resolution pill (drawn 144x56, shown ~72x28 at scale
+  // 0.5) with drop shadow, mode-colored gradient fill, white ring, vector
+  // mode pictogram and the line number.
   function badge(line, kind) {
     const key = kind + line;
     if (images[key]) return images[key];
-    const [icon, color] = style(kind), c = document.createElement('canvas');
-    c.width = 112; c.height = 52;
+    const color = modeColor(kind), c = document.createElement('canvas');
+    c.width = 144; c.height = 56;
     const g = c.getContext('2d');
-    g.fillStyle = color; g.beginPath(); g.roundRect(2, 2, 108, 48, 24); g.fill();
-    g.strokeStyle = '#fff'; g.lineWidth = 4; g.stroke();
-    g.textBaseline = 'middle'; g.font = '26px sans-serif'; g.fillText(icon, 10, 28);
-    g.fillStyle = '#fff'; g.font = 'bold 24px sans-serif'; g.fillText(line, 46, 28, 58);
+    const grad = g.createLinearGradient(0, 4, 0, 52);
+    grad.addColorStop(0, lighten(color, 22)); grad.addColorStop(1, color);
+    g.save();
+    g.shadowColor = 'rgba(0,0,0,.45)'; g.shadowBlur = 8; g.shadowOffsetY = 3;
+    g.fillStyle = grad; g.beginPath(); g.roundRect(6, 4, 132, 48, 24); g.fill();
+    g.restore();
+    g.strokeStyle = '#fff'; g.lineWidth = 3;
+    g.beginPath(); g.roundRect(6, 4, 132, 48, 24); g.stroke();
+    g.save(); g.translate(33, 28); drawIcon(g, modeOf(kind), color); g.restore();
+    g.fillStyle = '#fff'; g.font = '800 25px Inter, system-ui, sans-serif';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(line, 93, 29, 70);
     return images[key] = c;
   }
   // Task 6: transport-mode filter. Kind codes follow GTFS route_type semantics
-  // (same ranges style() uses): 1000 boat, >=1300 funicular, 400-499 metro,
+  // (same ranges modeOf uses): 1000 boat, >=1300 funicular, 400-499 metro,
   // 700-899 bus, 900-999 tram, everything else train.
   const modeOf = k => k === 1000 ? 'boat' : k >= 1300 ? 'funicular'
     : (k >= 400 && k < 500) ? 'metro' : (k >= 700 && k < 900) ? 'bus'
@@ -244,10 +302,11 @@ async function startTransit(viewer) {
       $('info').textContent = 'No departures at ' + T.stops[stopIdx][2] + ' later today.';
       return;
     }
-    $('info').innerHTML = '<b>' + T.stops[stopIdx][2] + '</b> — next departures:' + next.map(r => {
+    $('info').innerHTML = '<div class="dephead"><b>' + T.stops[stopIdx][2] + '</b><span>next departures</span></div>' + next.map(r => {
       const mins = Math.round((r.dep - time) / 60);
       const when = mins <= 0 ? 'now' : mins === 1 ? '1 min' : mins + ' min';
-      return '<div class="dep"><span class="depline">' + r.line + '</span> ' + (style(r.kind)[0]) + ' to ' + r.head + ' · ' + hm(r.dep) + ' (' + when + ')</div>';
+      return '<div class="dep"><span class="linebadge" style="background:' + modeColor(r.kind) + '">' + r.line + '</span>' +
+        '<span class="dest">to ' + r.head + '</span><span class="when">' + hm(r.dep) + ' · ' + when + '</span></div>';
     }).join('');
   }
 
@@ -359,7 +418,7 @@ async function startTransit(viewer) {
         v.b.color = underground ? C.Color.fromBytes(255, 255, 255, 115) : C.Color.WHITE;
       }
       v.next = next || c[v.lastCallIdx];
-      v.b.scale = v === selected ? 0.8 : 0.5;
+      v.b.scale = v === selected ? 0.7 : 0.5;
     }
     // Task 6: hide every vehicle shown last frame but not in newShown (flicker fix)
     for (const ti of shownNow) if (!newShown.has(ti)) vehicles[ti].b.show = false;
@@ -429,7 +488,7 @@ async function startTransit(viewer) {
       console.warn('tunnel line terrain sample failed:', e);
       sampled = allPts;
     }
-    const tunnelColor = C.Color.fromCssColorString('#d6336c').withAlpha(0.7);
+    const tunnelColor = C.Color.fromCssColorString('#f06595').withAlpha(0.7);
     let material;
     try {
       material = new C.PolylineDashMaterialProperty({ color: tunnelColor, dashLength: 16.0 });

@@ -3,53 +3,158 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d141c">
 <title>Lausanne Live, 3D map</title>
-<script>window.CESIUM_BASE_URL='https://cdn.jsdelivr.net/npm/cesium@1.120.0/Build/Cesium/';</script>
-<script src="https://cdn.jsdelivr.net/npm/cesium@1.120.0/Build/Cesium/Cesium.js"></script>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/cesium@1.120.0/Build/Cesium/Widgets/widgets.css">
+<script>window.CESIUM_BASE_URL='https://cdn.jsdelivr.net/npm/cesium@1.121.0/Build/Cesium/';</script>
+<script src="https://cdn.jsdelivr.net/npm/cesium@1.121.0/Build/Cesium/Cesium.js"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/cesium@1.121.0/Build/Cesium/Widgets/widgets.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
+:root{
+  --glass:rgba(13,20,28,.74);
+  --glass-soft:rgba(255,255,255,.06);
+  --glass-soft-hover:rgba(255,255,255,.11);
+  --line:rgba(255,255,255,.10);
+  --text:#eef3f7;
+  --muted:rgba(238,243,247,.62);
+  --faint:rgba(238,243,247,.42);
+  --accent:#f2b134;
+  --radius:16px;
+  --shadow:0 10px 34px rgba(0,0,0,.38);
+  --ease:cubic-bezier(.16,1,.3,1);
+  --bus:#f59f00; --tram:#40c057; --metro:#f06595; --train:#ff6b6b; --boat:#4dabf7; --funicular:#b197fc;
+}
 html,body,#map{margin:0;width:100%;height:100%;overflow:hidden;background:#b9d3e6}
-body{font:15px/1.4 "Avenir Next",system-ui,sans-serif}
-nav{position:fixed;left:12px;right:12px;top:calc(12px + env(safe-area-inset-top,0px));display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-h1{font-size:18px;margin:0;padding:6px 12px;background:#0f4c5c;color:#fff}
-button{font:inherit;padding:7px 12px;border:0;background:#fff;color:#0f4c5c;cursor:pointer}
-button:focus-visible{outline:3px solid #f2b134}
-#status{position:fixed;left:12px;bottom:calc(40px + env(safe-area-inset-bottom,0px));background:#fff;color:#14232b;padding:6px 10px;max-width:80%}
+body{font:14px/1.45 'Inter',system-ui,-apple-system,'Segoe UI',sans-serif;color:var(--text);-webkit-font-smoothing:antialiased}
+
+/* ---------- top navigation bar ---------- */
+nav{position:fixed;left:12px;right:12px;top:calc(12px + env(safe-area-inset-top,0px));
+  display:flex;gap:10px;align-items:center;max-width:calc(100% - 24px);
+  background:var(--glass);-webkit-backdrop-filter:blur(16px) saturate(1.5);backdrop-filter:blur(16px) saturate(1.5);
+  border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);
+  padding:7px 10px;z-index:10;animation:drop-in .5s var(--ease) both}
+@keyframes drop-in{from{opacity:0;transform:translateY(-10px)}to{opacity:1;transform:none}}
+.brand{display:flex;align-items:center;gap:9px;padding:0 6px 0 4px;flex:none}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--accent);animation:pulse 2.4s ease-out infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(242,177,52,.55)}70%{box-shadow:0 0 0 9px rgba(242,177,52,0)}100%{box-shadow:0 0 0 0 rgba(242,177,52,0)}}
+h1{font-size:15px;font-weight:800;letter-spacing:.01em;margin:0;white-space:nowrap}
+.views{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;-ms-overflow-style:none}
+.views::-webkit-scrollbar{display:none}
+.views button{font:inherit;font-weight:600;font-size:13px;padding:7px 13px;border:0;border-radius:10px;
+  background:transparent;color:var(--muted);cursor:pointer;white-space:nowrap;
+  transition:background .18s,color .18s}
+.views button:hover{background:var(--glass-soft-hover);color:var(--text)}
+.views button:active{background:var(--glass-soft)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+/* ---------- status pill ---------- */
+#status{position:fixed;left:12px;bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:10;
+  background:var(--glass);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);
+  border:1px solid var(--line);border-radius:999px;box-shadow:var(--shadow);
+  color:var(--text);padding:8px 16px;font-size:13px;font-weight:600;max-width:80%}
 #status:empty{display:none}
-/* Task 6: HUD panel — mode chips, stop search, departures */
-.hud{position:fixed;right:12px;left:12px;bottom:calc(70px + env(safe-area-inset-bottom,0px));max-width:420px;margin-left:auto;background:#fff;color:#14232b;padding:12px;border-radius:8px;box-shadow:0 2px 8px rgba(0,0,0,.15);display:flex;flex-direction:column;gap:8px}
-.hudrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.hud input[type=range]{flex:1}
-.hud input[type=text]{flex:1;padding:6px 10px;border:1px solid #ccc;border-radius:4px;font:inherit}
-.hud button{padding:6px 12px;border:1px solid #ccc;background:#fff;color:#0f4c5c;border-radius:4px;cursor:pointer}
-.hud button:focus-visible{outline:3px solid #f2b134}
+
+/* ---------- HUD panel ---------- */
+.hud{position:fixed;right:12px;bottom:calc(64px + env(safe-area-inset-bottom,0px));z-index:10;
+  width:min(400px,calc(100vw - 24px));
+  background:var(--glass);-webkit-backdrop-filter:blur(18px) saturate(1.5);backdrop-filter:blur(18px) saturate(1.5);
+  border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);
+  padding:14px;display:flex;flex-direction:column;gap:11px;
+  animation:rise-in .5s .1s var(--ease) both}
+@keyframes rise-in{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+.hudhead{display:flex;align-items:baseline;gap:10px;min-width:0}
+#clock{font-size:26px;font-weight:800;letter-spacing:.01em;font-variant-numeric:tabular-nums;line-height:1}
+#count{font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* time slider */
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:20px;background:transparent;cursor:pointer;margin:0}
+input[type=range]::-webkit-slider-runnable-track{height:5px;border-radius:3px;background:rgba(255,255,255,.16)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:15px;height:15px;border-radius:50%;
+  background:#fff;margin-top:-5px;border:0;box-shadow:0 1px 5px rgba(0,0,0,.45);transition:transform .15s var(--ease)}
+input[type=range]::-webkit-slider-thumb:hover{transform:scale(1.18)}
+input[type=range]::-moz-range-track{height:5px;border-radius:3px;background:rgba(255,255,255,.16)}
+input[type=range]::-moz-range-thumb{width:15px;height:15px;border-radius:50%;background:#fff;border:0;box-shadow:0 1px 5px rgba(0,0,0,.45)}
+
+/* segmented speed control */
+.seg{display:flex;gap:3px;background:var(--glass-soft);border:1px solid var(--line);border-radius:11px;padding:3px}
+.seg button{flex:1;font:inherit;font-size:13px;font-weight:600;padding:6px 4px;border:0;border-radius:8px;
+  background:transparent;color:var(--muted);cursor:pointer;transition:background .18s,color .18s}
+.seg button:hover{background:var(--glass-soft-hover);color:var(--text)}
+.seg button#now{color:var(--accent)}
+.seg button#now:hover{background:rgba(242,177,52,.14);color:var(--accent)}
+
+/* mode chips */
 #modes{display:flex;gap:6px;flex-wrap:wrap}
-.chip{padding:4px 10px;border-radius:12px;font-size:13px;border:1px solid #ccc;background:#f5f5f5}
-.chip.on{background:var(--c);color:#fff;border-color:var(--c)}
-#stopresults{display:flex;flex-direction:column;gap:4px;max-height:120px;overflow-y:auto}
-.stopresult{padding:6px 10px;border:1px solid #ddd;background:#fafafa;text-align:left;border-radius:4px;cursor:pointer;font-size:13px}
-.stopresult:hover{background:#e8f4f8}
-.dep{padding:4px 0;border-bottom:1px solid #eee;font-size:13px}
-.depline{font-weight:bold;color:#0f4c5c}
-/* Task 6: mobile layout — bottom sheet on narrow screens */
+.chip{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;
+  font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;
+  border:1px solid var(--line);background:var(--glass-soft);color:var(--faint);
+  transition:background .18s,border-color .18s,color .18s,opacity .18s}
+.chip i{width:8px;height:8px;border-radius:50%;background:var(--c);opacity:.35;transition:opacity .18s;flex:none}
+.chip:hover{background:var(--glass-soft-hover)}
+.chip.on{color:var(--text);border-color:var(--c);background:rgba(255,255,255,.04)}
+.chip.on i{opacity:1;box-shadow:0 0 8px var(--c)}
+
+/* text fields */
+.fields{display:flex;gap:8px}
+.fields input{flex:1;min-width:0;padding:8px 12px;font:inherit;font-size:13px;
+  background:var(--glass-soft);border:1px solid var(--line);border-radius:10px;color:var(--text);
+  transition:border-color .18s,background .18s}
+.fields input::placeholder{color:var(--faint)}
+.fields input:focus{border-color:var(--accent);background:rgba(255,255,255,.09);outline:none}
+
+/* stop search results */
+#stopresults{display:flex;flex-direction:column;gap:5px;max-height:132px;overflow-y:auto;scrollbar-width:thin}
+#stopresults:empty{display:none}
+.stopresult{padding:8px 12px;text-align:left;font:inherit;font-size:13px;font-weight:600;
+  background:var(--glass-soft);border:1px solid var(--line);border-radius:10px;color:var(--text);cursor:pointer;
+  transition:background .15s}
+.stopresult:hover{background:var(--glass-soft-hover)}
+#stopresults > *:not(button){font-size:13px;color:var(--muted);padding:4px 2px}
+
+/* info / departures */
+.info{font-size:13px;color:var(--muted);min-height:18px}
+.info b{color:var(--text)}
+.dephead{display:flex;align-items:baseline;gap:8px;margin-bottom:2px}
+.dephead b{font-size:14px}
+.dephead span{font-size:11.5px;color:var(--faint);text-transform:uppercase;letter-spacing:.06em}
+.dep{display:flex;align-items:center;gap:9px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,.07);font-size:13px}
+.dep:last-child{border-bottom:0}
+.linebadge{flex:none;min-width:36px;text-align:center;padding:3px 8px;border-radius:7px;
+  color:#fff;font-size:12px;font-weight:800;box-shadow:0 1px 4px rgba(0,0,0,.35)}
+.dest{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
+.when{flex:none;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+
+.fineprint{margin:0;font-size:11px;line-height:1.5;color:var(--faint)}
+
+/* Cesium chrome */
+.cesium-widget-credit{opacity:.55;font-size:11px}
+
+/* ---------- mobile ---------- */
 @media (max-width:600px){
-  .hud{left:8px;right:8px;bottom:calc(60px + env(safe-area-inset-bottom,0px));padding:10px;font-size:13px}
-  .hudrow{flex-direction:column;align-items:stretch}
-  .hud button{width:100%}
-  #modes{justify-content:center}
-  nav{flex-wrap:wrap}
-  nav button{flex:1 1 auto;min-width:0}
+  nav{padding:6px 8px;gap:6px}
+  h1{font-size:14px}
+  .hud{left:8px;right:8px;width:auto;bottom:calc(58px + env(safe-area-inset-bottom,0px));padding:12px;gap:10px}
+  #clock{font-size:22px}
+  .fields{flex-direction:column}
+  #status{left:8px;bottom:calc(10px + env(safe-area-inset-bottom,0px));font-size:12px;padding:7px 13px}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important}
 }
 </style>
 </head>
 <body>
 <div id="map"></div>
 <nav>
-<h1>Lausanne Live</h1>
+<div class="brand"><span class="dot" aria-hidden="true"></span><h1>Lausanne Live</h1></div>
+<div class="views" role="group" aria-label="Camera viewpoints">
 <button data-v="6.632,46.488,1900,0,-32">Overview</button>
 <button data-v="6.6335,46.5165,900,0,-35">Cathedral</button>
 <button data-v="6.627,46.498,900,10,-28">Ouchy</button>
 <button data-v="6.572,46.508,1400,0,-35">EPFL</button>
+</div>
 </nav>
 <script src="data.js"></script>
 <script src="shapes.js"></script>
@@ -67,16 +172,18 @@ const report = (name, e) => { console.error(name, e); failed.push(name); status.
     sceneModePicker: false, navigationHelpButton: false, animation: false,
     timeline: false, fullscreenButton: false, infoBox: false, selectionIndicator: false
   });
+  window.__viewer = viewer;  // expose for debugging
   const scene = viewer.scene;
   scene.globe.depthTestAgainstTerrain = true;
-  viewer.resolutionScale = Math.min(window.devicePixelRatio, 1.5) / window.devicePixelRatio;
 
-  viewer.imageryLayers.addImageryProvider(new C.UrlTemplateImageryProvider({
+  // Add imagery layer
+  const imageryProvider = new C.UrlTemplateImageryProvider({
     url: 'https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.swissimage/default/current/3857/{z}/{x}/{y}.jpeg',
     maximumLevel: 20,
     rectangle: C.Rectangle.fromDegrees(5.9, 45.8, 10.5, 47.8),
     credit: '© swisstopo'
-  }));
+  });
+  viewer.imageryLayers.addImageryProvider(imageryProvider);
 
   const go = (s, duration) => {
     const [lon, lat, h, heading, pitch] = s.split(',').map(Number);
