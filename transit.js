@@ -131,6 +131,13 @@ async function startTransit(viewer) {
     const f = v => Math.min(255, Math.round(v + (255 - v) * amt / 100));
     return 'rgb(' + f(n >> 16 & 255) + ',' + f(n >> 8 & 255) + ',' + f(n & 255) + ')';
   };
+  // Shade a hex color by amt% toward black (negative) — used for the 3D
+  // isometric body's side faces so they read as shadowed.
+  const shade = (hex, amt) => {
+    const n = parseInt(hex.slice(1), 16);
+    const f = v => Math.max(0, Math.round(v * (1 + amt / 100)));
+    return 'rgb(' + f(n >> 16 & 255) + ',' + f(n >> 8 & 255) + ',' + f(n & 255) + ')';
+  };
   // White pictogram centered on (0,0) in a ~26px box; `color` is the badge
   // fill, used for cut-out details (windows, wheels) so they read at small sizes.
   function drawIcon(g, mode, color) {
@@ -168,27 +175,72 @@ async function startTransit(viewer) {
     g.restore();
   }
   const images = {};
-  // Vehicle badge: 2x-resolution pill (drawn 144x56, shown ~72x28 at scale
-  // 0.5) with drop shadow, mode-colored gradient fill, white ring, vector
-  // mode pictogram and the line number.
+  // Vehicle badge: 3D isometric vehicle marker. Cesium's BillboardCollection
+  // does NOT dedupe shared canvases in its texture atlas — every billboard
+  // gets its own atlas slot — so 8000+ vehicles at 144x56 produced an
+  // 18334x7246 atlas that exceeds the 16384px MAX_TEXTURE_SIZE and uploads
+  // as black rectangles. Keeping the canvas small (96x40) keeps the packed
+  // atlas under the limit. The marker is drawn as a shaded 3D isometric body
+  // (top + two side faces) so vehicles read as solid objects, not flat pills.
+  const BADGE_W = 96, BADGE_H = 40;
   function badge(line, kind) {
     const key = kind + line;
     if (images[key]) return images[key];
     const color = modeColor(kind), c = document.createElement('canvas');
-    c.width = 144; c.height = 56;
+    c.width = BADGE_W; c.height = BADGE_H;
     const g = c.getContext('2d');
-    const grad = g.createLinearGradient(0, 4, 0, 52);
-    grad.addColorStop(0, lighten(color, 22)); grad.addColorStop(1, color);
-    g.save();
-    g.shadowColor = 'rgba(0,0,0,.45)'; g.shadowBlur = 8; g.shadowOffsetY = 3;
-    g.fillStyle = grad; g.beginPath(); g.roundRect(6, 4, 132, 48, 24); g.fill();
-    g.restore();
-    g.strokeStyle = '#fff'; g.lineWidth = 3;
-    g.beginPath(); g.roundRect(6, 4, 132, 48, 24); g.stroke();
-    g.save(); g.translate(33, 28); drawIcon(g, modeOf(kind), color); g.restore();
-    g.fillStyle = '#fff'; g.font = '800 25px Inter, system-ui, sans-serif';
+    const cx = BADGE_W / 2, cy = BADGE_H / 2 + 2;
+    // Isometric 3D body: a rounded box seen from above-front. Three shaded
+    // faces (top brightest, left/right darker) give it volume.
+    const bw = 30, bh = 16, bd = 11;  // body width, height, depth (iso)
+    const topY = cy - bh - bd;
+    // shadow ellipse on the "ground"
+    g.fillStyle = 'rgba(0,0,0,.28)';
+    g.beginPath(); g.ellipse(cx, cy + 6, bw * 0.62, 5, 0, 0, 7); g.fill();
+    // left face (darkest)
+    g.fillStyle = shade(color, -34);
+    g.beginPath();
+    g.moveTo(cx - bw / 2, topY + bd);
+    g.lineTo(cx, topY + bd + bh);
+    g.lineTo(cx, cy + bh);
+    g.lineTo(cx - bw / 2, cy);
+    g.closePath(); g.fill();
+    // right face (mid)
+    g.fillStyle = shade(color, -16);
+    g.beginPath();
+    g.moveTo(cx + bw / 2, topY + bd);
+    g.lineTo(cx, topY + bd + bh);
+    g.lineTo(cx, cy + bh);
+    g.lineTo(cx + bw / 2, cy);
+    g.closePath(); g.fill();
+    // top face (brightest, mode color) with subtle gradient
+    const grad = g.createLinearGradient(cx - bw / 2, topY, cx + bw / 2, topY + bd);
+    grad.addColorStop(0, lighten(color, 26)); grad.addColorStop(1, color);
+    g.fillStyle = grad;
+    g.beginPath();
+    g.moveTo(cx, topY);
+    g.lineTo(cx + bw / 2, topY + bd);
+    g.lineTo(cx, topY + bd + bh);
+    g.lineTo(cx - bw / 2, topY + bd);
+    g.closePath(); g.fill();
+    // white outline around the whole body for contrast against imagery
+    g.strokeStyle = 'rgba(255,255,255,.9)'; g.lineWidth = 1.5; g.lineJoin = 'round';
+    g.beginPath();
+    g.moveTo(cx, topY);
+    g.lineTo(cx + bw / 2, topY + bd);
+    g.lineTo(cx + bw / 2, cy);
+    g.lineTo(cx, cy + bh);
+    g.lineTo(cx - bw / 2, cy);
+    g.lineTo(cx - bw / 2, topY + bd);
+    g.closePath(); g.stroke();
+    // mode pictogram on the top face
+    g.save(); g.translate(cx, topY + bd + 1); g.scale(0.62, 0.62); drawIcon(g, modeOf(kind), color); g.restore();
+    // line number badge at the bottom
+    g.fillStyle = 'rgba(13,17,23,.82)';
+    g.beginPath(); g.roundRect(cx - 20, cy + bh - 2, 40, 15, 7); g.fill();
+    g.fillStyle = '#fff'; g.font = '800 12px Inter, system-ui, sans-serif';
     g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillText(line, 93, 29, 70);
+    g.fillText(line, cx, cy + bh + 5, 36);
     return images[key] = c;
   }
   // Task 6: transport-mode filter. Kind codes follow GTFS route_type semantics
@@ -203,7 +255,7 @@ async function startTransit(viewer) {
   const layer = viewer.scene.primitives.add(new C.BillboardCollection());
   const vehicles = T.trips.map(([line, kind, head, calls], i) => ({ i, line, kind, head, calls,
     lastCallIdx: 0,
-    b: layer.add({ id: i, show: false, image: badge(line, kind), scale: 0.5, position: pos[calls[0][2]], disableDepthTestDistance: Number.POSITIVE_INFINITY }) }));
+    b: layer.add({ id: i, show: false, image: badge(line, kind), scale: 0.7, position: pos[calls[0][2]], disableDepthTestDistance: Number.POSITIVE_INFINITY }) }));
 
   // Task 5: precompute sorted trip windows for binary search
   const activeTrips = T.trips

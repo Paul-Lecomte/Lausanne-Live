@@ -29,6 +29,7 @@ Thumbs.db
 .vscode/
 .idea/
 
+#files and folders
 /docs
 
 #test
